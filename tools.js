@@ -1459,6 +1459,138 @@
     out.textContent = 'Hide names, phone numbers, account numbers and addresses before you share a document. The photo never leaves your device.';
   }
 
+  function wavBlob(buffer) {
+    var nCh = Math.min(2, buffer.numberOfChannels), len = buffer.length, rate = buffer.sampleRate;
+    var bytes = 44 + len*nCh*2, ab = new ArrayBuffer(bytes), v = new DataView(ab);
+    function ws(off, s) { for (var i = 0; i < s.length; i++) v.setUint8(off+i, s.charCodeAt(i)); }
+    ws(0, 'RIFF'); v.setUint32(4, bytes-8, true); ws(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+    v.setUint16(22, nCh, true); v.setUint32(24, rate, true); v.setUint32(28, rate*nCh*2, true); v.setUint16(32, nCh*2, true); v.setUint16(34, 16, true);
+    ws(36, 'data'); v.setUint32(40, len*nCh*2, true);
+    var chans = []; for (var c = 0; c < nCh; c++) chans.push(buffer.getChannelData(c));
+    var off = 44;
+    for (var i = 0; i < len; i++) for (var c2 = 0; c2 < nCh; c2++) { var s = Math.max(-1, Math.min(1, chans[c2][i])); v.setInt16(off, s < 0 ? s*0x8000 : s*0x7FFF, true); off += 2; }
+    return new Blob([ab], { type: 'audio/wav' });
+  }
+  function saveBlob(blob, name) { var a = h('a', { href: URL.createObjectURL(blob), download: name }); a.click(); }
+  function decodeFile(file, out, cb) {
+    out.textContent = 'Reading the audio…';
+    var ac = new (window.AudioContext || window.webkitAudioContext)();
+    file.arrayBuffer().then(function(ab){ return ac.decodeAudioData(ab); }).then(function(buf){ cb(buf); }).catch(function(){ out.textContent = 'That file could not be read as audio. Try an MP3 or WAV file.'; });
+  }
+  function tVocalRemover(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'audio/*' });
+    var mode = h('select'); ['Remove vocals (karaoke / instrumental)','Extract the centre (usually the voice)'].forEach(function(o){ mode.appendChild(h('option', null, o)); });
+    box.appendChild(field('Song file (MP3, WAV…)', file)); box.appendChild(field('Mode', mode));
+    box.appendChild(btn('Process and download', function(){
+      var f = file.files[0]; if (!f) { out.textContent = 'Choose a song file first.'; return; }
+      decodeFile(f, out, function(buf){
+        var n = buf.length, off = new OfflineAudioContext(2, n, buf.sampleRate), src = off.createBufferSource(); src.buffer = buf;
+        var proc = off.createScriptProcessor ? null : null;
+        var gainNode = off.createGain(); src.connect(gainNode); gainNode.connect(off.destination); src.start();
+        // channel math is done after render by mixing manually below
+        off.startRendering().then(function(){
+          var L = buf.numberOfChannels > 0 ? buf.getChannelData(0) : null, R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
+          var outBuf = new OfflineAudioContext(2, n, buf.sampleRate).createBuffer(2, n, buf.sampleRate);
+          var oL = outBuf.getChannelData(0), oR = outBuf.getChannelData(1), extract = mode.selectedIndex === 1;
+          for (var i = 0; i < n; i++) { var val = extract ? (L[i]+R[i])/2 : (L[i]-R[i])/2; oL[i] = val; oR[i] = val; }
+          saveBlob(wavBlob(outBuf), extract ? 'vocals.wav' : 'instrumental.wav');
+          out.textContent = 'Done — your file is downloading. This classic method works best when the voice sits in the centre of the mix; some songs keep echoes of the vocal.';
+        });
+      });
+    }));
+    out.textContent = 'Works on most songs where the singer is in the centre. The file never leaves your device.';
+  }
+  function tAudioTrimmer(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'audio/*' });
+    var start = num({ placeholder: 'Start (seconds)', step: 'any', value: '0' }), end = num({ placeholder: 'End (seconds)', step: 'any', value: '30' });
+    var dur = h('p');
+    var buf = null;
+    file.addEventListener('change', function(){ var f = file.files[0]; if (!f) return; decodeFile(f, out, function(b){ buf = b; dur.textContent = 'Song length: ' + b.duration.toFixed(1) + ' seconds.'; end.value = Math.min(30, Math.floor(b.duration)); }); });
+    box.appendChild(field('Audio file', file)); box.appendChild(dur);
+    var row = h('div'); row.appendChild(field('Start (sec)', start)); row.appendChild(field('End (sec)', end)); box.appendChild(row);
+    box.appendChild(btn('Trim and download', function(){
+      if (!buf) { out.textContent = 'Choose an audio file first.'; return; }
+      var s = Math.max(0, parseFloat(start.value)||0), e = Math.min(buf.duration, parseFloat(end.value)||0);
+      if (!(e > s)) { out.textContent = 'End must be after start.'; return; }
+      var rate = buf.sampleRate, len = Math.floor((e-s)*rate), ob = new OfflineAudioContext(2, len, rate).createBuffer(buf.numberOfChannels, len, rate);
+      for (var c = 0; c < buf.numberOfChannels; c++) { var src = buf.getChannelData(c), dst = ob.getChannelData(c), off = Math.floor(s*rate); for (var i = 0; i < len; i++) dst[i] = src[off+i] || 0; }
+      saveBlob(wavBlob(ob), 'trimmed.wav'); out.textContent = 'Done — trimmed audio is downloading.';
+    }));
+  }
+  function tSpeedChanger(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'audio/*' });
+    var rate = h('input', { type: 'range', min: '50', max: '200', value: '100' });
+    var lab = h('p', null, 'Speed: 1.00\u00D7');
+    rate.addEventListener('input', function(){ lab.textContent = 'Speed: ' + (rate.value/100).toFixed(2) + '\u00D7'; });
+    var keep = h('input', { type: 'checkbox' }); keep.checked = true;
+    box.appendChild(field('Audio file', file)); box.appendChild(field('Speed', rate)); box.appendChild(lab);
+    var row = h('label'); row.appendChild(keep); row.appendChild(document.createTextNode(' Keep the pitch natural (untick for chipmunk / deep voice)')); box.appendChild(row);
+    box.appendChild(btn('Apply and download', function(){
+      var f = file.files[0]; if (!f) { out.textContent = 'Choose an audio file first.'; return; }
+      decodeFile(f, out, function(buf){
+        var r = rate.value/100, off = new OfflineAudioContext(buf.numberOfChannels, Math.ceil(buf.length/r), buf.sampleRate);
+        var src = off.createBufferSource(); src.buffer = buf; src.playbackRate.value = r;
+        if ('preservesPitch' in src) src.preservesPitch = keep.checked;
+        src.connect(off.destination); src.start();
+        off.startRendering().then(function(rb){ saveBlob(wavBlob(rb), 'speed-changed.wav'); out.textContent = 'Done — your file is downloading.'; });
+      });
+    }));
+  }
+  function tAudioEnhancer(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'audio/*' });
+    box.appendChild(field('Audio file (voice note, song, recording…)', file));
+    box.appendChild(btn('Clean it up and download', function(){
+      var f = file.files[0]; if (!f) { out.textContent = 'Choose an audio file first.'; return; }
+      decodeFile(f, out, function(buf){
+        var off = new OfflineAudioContext(buf.numberOfChannels, buf.length, buf.sampleRate);
+        var src = off.createBufferSource(); src.buffer = buf;
+        var hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 70;
+        var comp = off.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 4;
+        var g = off.createGain(); g.gain.value = 1.4;
+        src.connect(hp); hp.connect(comp); comp.connect(g); g.connect(off.destination); src.start();
+        off.startRendering().then(function(rb){
+          // normalise to 0.95 peak
+          var peak = 0; for (var c = 0; c < rb.numberOfChannels; c++) { var d = rb.getChannelData(c); for (var i = 0; i < d.length; i += 7) peak = Math.max(peak, Math.abs(d[i])); }
+          if (peak > 0) { var k = 0.95/peak; for (var c2 = 0; c2 < rb.numberOfChannels; c2++) { var d2 = rb.getChannelData(c2); for (var j = 0; j < d2.length; j++) d2[j] *= k; } }
+          saveBlob(wavBlob(rb), 'cleaned.wav');
+          out.textContent = 'Done — low rumble removed, levels evened and volume normalised. Your cleaned file is downloading.';
+        });
+      });
+    }));
+    out.textContent = 'Removes low rumble and hum, evens out loud and quiet parts, and sets a healthy volume. For voice notes, songs and recordings.';
+  }
+  function tMetronome(box) {
+    var out = res(box);
+    var bpm = h('input', { type: 'range', min: '40', max: '220', value: '90' });
+    var lab = h('div', { 'class': 'big' }, '90 BPM');
+    var ac = null, iv = null, beat = 0;
+    bpm.addEventListener('input', function(){ lab.textContent = bpm.value + ' BPM'; if (iv) { start(); } });
+    function click(accent) {
+      var o = ac.createOscillator(), g = ac.createGain();
+      o.frequency.value = accent ? 1600 : 1000; o.connect(g); g.connect(ac.destination);
+      var t = ac.currentTime; g.gain.setValueAtTime(0.6, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+      o.start(t); o.stop(t + 0.08);
+    }
+    function start() {
+      stop(); ac = ac || new (window.AudioContext || window.webkitAudioContext)(); beat = 0;
+      click(true);
+      iv = setInterval(function(){ beat++; click(beat % 4 === 0); }, 60000/parseInt(bpm.value));
+    }
+    function stop() { if (iv) { clearInterval(iv); iv = null; } }
+    box.appendChild(field('Tempo', bpm)); box.appendChild(lab);
+    box.appendChild(btn('Start', start)); box.appendChild(btn('Stop', stop));
+    var taps = [];
+    box.appendChild(btn('Tap tempo', function(){
+      var now = Date.now(); taps.push(now); if (taps.length > 5) taps.shift();
+      if (taps.length > 1) { var avg = (taps[taps.length-1] - taps[0])/(taps.length-1); var b = Math.round(60000/avg); if (b >= 40 && b <= 220) { bpm.value = b; lab.textContent = b + ' BPM (from your taps)'; } }
+    }));
+    out.textContent = 'The strong click starts each group of four beats.';
+  }
+
   /* ---------- dispatch ---------- */
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
@@ -1480,7 +1612,8 @@
     'uuid-generator': tUuid, 'timestamp-converter': tTimestamp, 'resume-builder': tResume, 'cover-letter-generator': tCoverLetter, 'salary-converter': tSalary, 'date-calculator': tDateCalc,
     'gpa-calculator': tGpa, 'study-timer': tStudyTimer, 'quadratic-solver': tQuadratic, 'roman-numeral-converter': tRoman, 'gst-vat-calculator': tGst, 'profit-margin-calculator': tMargin, 'break-even-calculator': tBreakeven, 'invoice-generator': tInvoice, 'golden-hour-calculator': tGoldenHour, 'depth-of-field-calculator': tDof, 'print-size-calculator': tPrintSize, 'rule-500-calculator': t500Rule,
     'youtube-money-calculator': tYtMoney, 'hashtag-generator': tHashtags, 'video-file-size-calculator': tVideoSize, 'upload-time-calculator': tUploadTime, 'slow-motion-calculator': tSlowMo, 'film-storage-calculator': tFilmStorage, 'call-sheet-generator': tCallSheet, 'shot-list-generator': tShotList,
-    'document-scanner': tScanner, 'notes': tNotes, 'code-snippets': tSnippets, 'document-redaction': tRedact
+    'document-scanner': tScanner, 'notes': tNotes, 'code-snippets': tSnippets, 'document-redaction': tRedact,
+    'vocal-remover': tVocalRemover, 'audio-trimmer': tAudioTrimmer, 'audio-speed-changer': tSpeedChanger, 'audio-enhancer': tAudioEnhancer, 'metronome': tMetronome
   };
   function init() {
     var box = document.getElementById('tool');
