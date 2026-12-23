@@ -517,6 +517,77 @@
     box.appendChild(field('Minutes', mins)); box.appendChild(tdisp); box.appendChild(trow);
   }
 
+  function tImgToPdf(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'image/*', multiple: 'multiple' });
+    var note = h('p', null, 'No images chosen yet.');
+    file.addEventListener('change', function () { note.textContent = file.files.length ? file.files.length + ' image(s) selected.' : 'No images chosen yet.'; });
+    box.appendChild(field('Choose images (JPG / PNG)', file));
+    box.appendChild(note);
+    box.appendChild(btn('Convert to PDF', function () {
+      if (!file.files.length) { out.textContent = 'Please choose at least one image first.'; return; }
+      if (!window.jspdf || !window.jspdf.jsPDF) { out.textContent = 'The PDF library is still loading — please try again in a few seconds.'; return; }
+      out.textContent = 'Building your PDF…';
+      var doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+      var files = Array.prototype.slice.call(file.files);
+      function next(i) {
+        if (i >= files.length) { doc.save('gearqo-images.pdf'); out.textContent = 'Done — your PDF (' + files.length + ' page' + (files.length > 1 ? 's' : '') + ') has downloaded.'; return; }
+        var rd = new FileReader();
+        rd.onload = function () {
+          var img = new Image();
+          img.onload = function () {
+            if (i > 0) doc.addPage('a4', 'portrait');
+            var W = 210, H = 297, m = 10;
+            var sc = Math.min((W - 2 * m) / img.width, (H - 2 * m) / img.height);
+            var w = img.width * sc, hh = img.height * sc;
+            doc.addImage(rd.result, files[i].type.indexOf('png') > -1 ? 'PNG' : 'JPEG', (W - w) / 2, (H - hh) / 2, w, hh);
+            next(i + 1);
+          };
+          img.src = rd.result;
+        };
+        rd.readAsDataURL(files[i]);
+      }
+      next(0);
+    }));
+  }
+  function tPdfToImg(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'application/pdf,.pdf' });
+    var fmt = h('select');
+    fmt.appendChild(h('option', { value: 'image/png' }, 'PNG'));
+    fmt.appendChild(h('option', { value: 'image/jpeg' }, 'JPG'));
+    box.appendChild(field('Choose a PDF file', file));
+    box.appendChild(field('Image format', fmt));
+    box.appendChild(btn('Convert pages to images', function () {
+      if (!file.files.length) { out.textContent = 'Please choose a PDF file first.'; return; }
+      if (!window.pdfjsLib) { out.textContent = 'The PDF library is still loading — please try again in a few seconds.'; return; }
+      out.textContent = 'Reading your PDF…';
+      file.files[0].arrayBuffer().then(function (buf) { return window.pdfjsLib.getDocument({ data: buf }).promise; }).then(function (pdf) {
+        out.innerHTML = '';
+        var chain = Promise.resolve();
+        function mkPage(p) {
+          chain = chain.then(function () {
+            return pdf.getPage(p).then(function (page) {
+              var vp = page.getViewport({ scale: 2 });
+              var cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
+              return page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise.then(function () {
+                var type = fmt.value, ext = type === 'image/png' ? 'png' : 'jpg';
+                var url = cv.toDataURL(type, 0.92);
+                var wrap = h('div');
+                wrap.appendChild(h('img', { src: url, style: 'max-width:100%;border:1px solid #333;border-radius:8px' }));
+                var a = h('a', { href: url, download: 'page-' + p + '.' + ext, 'class': 'btn' }, 'Download page ' + p);
+                var pp = h('p'); pp.appendChild(a); wrap.appendChild(pp);
+                out.appendChild(wrap);
+              });
+            });
+          });
+        }
+        for (var p = 1; p <= pdf.numPages; p++) mkPage(p);
+        chain.then(function () { out.insertBefore(h('p', null, 'Done — ' + pdf.numPages + ' page(s) converted.'), out.firstChild); });
+      }).catch(function () { out.textContent = 'Sorry — that PDF could not be read.'; });
+    }));
+  }
+
   /* ---------- dispatch ---------- */
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
@@ -530,7 +601,8 @@
     'jpg-to-png-converter': function (b) { tImgConvert(b, 'image/png', 'PNG', false); },
     'png-to-jpg-converter': function (b) { tImgConvert(b, 'image/jpeg', 'JPG', true); },
     'image-to-webp-converter': function (b) { tImgConvert(b, 'image/webp', 'WEBP', false); },
-    'qr-code-generator': tQr, 'scientific-calculator': tSciCalc, 'stopwatch-timer': tStopwatch
+    'qr-code-generator': tQr, 'scientific-calculator': tSciCalc, 'stopwatch-timer': tStopwatch,
+    'image-to-pdf': tImgToPdf, 'pdf-to-image': tPdfToImg
   };
   function init() {
     var box = document.getElementById('tool');
