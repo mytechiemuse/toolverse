@@ -183,11 +183,26 @@
     var row = h('div', { 'class': 'row' }); row.appendChild(field('Weight (kg)', w)); row.appendChild(field('Height (cm)', ht));
     var r = res(box);
     function upd() {
-      var b = TV.bmi(parseFloat(w.value), parseFloat(ht.value));
+      var kg = parseFloat(w.value), cm = parseFloat(ht.value);
+      var b = TV.bmi(kg, cm);
       r.innerHTML = '';
-      if (!b) { r.textContent = 'Enter your weight and height.'; return; }
-      r.appendChild(h('div', { 'class': 'big' }, 'BMI ' + b.value));
-      r.appendChild(h('p', null, 'Category: ' + b.category + ' (healthy range: 18.5 – 24.9)'));
+      if (!b) { r.style.borderColor = ''; r.textContent = 'Enter your weight and height.'; return; }
+      var m = cm / 100, lo = 18.5 * m * m, hi = 24.9 * m * m;
+      var good = b.value >= 18.5 && b.value < 25;
+      var col = good ? '#22c55e' : '#ef4444';
+      r.style.borderColor = col;
+      var big = h('div', { 'class': 'big' }, 'BMI ' + b.value); big.style.color = col;
+      r.appendChild(big);
+      r.appendChild(h('p', null, 'Category: ' + b.category + ' · Healthy weight for ' + cm + ' cm: ' + fmt(lo) + ' – ' + fmt(hi) + ' kg'));
+      var advice;
+      if (b.value >= 25) {
+        advice = 'You need to lose about ' + fmt(kg - hi) + ' kg to reach the healthy range. Tip: a daily 30-minute walk and slightly smaller portions bring slow, steady results — about 0.5 kg a week is a healthy pace.';
+      } else if (b.value < 18.5) {
+        advice = 'You need to gain about ' + fmt(lo - kg) + ' kg to reach the healthy range. Tip: eat a little more at each meal — protein-rich foods like eggs, milk, nuts and lentils help you gain weight the healthy way.';
+      } else {
+        advice = 'Your weight is in the healthy range for your height. Tip: regular movement and balanced meals will help you stay right here.';
+      }
+      r.appendChild(h('p', null, advice));
     }
     w.addEventListener('input', upd); ht.addEventListener('input', upd);
     box.appendChild(row); upd();
