@@ -28,3 +28,8 @@ label{display:block;margin:8px 12px 8px 0;font-weight:600;font-size:.9rem;color:
 .dark{background:linear-gradient(160deg,#101a33,#0a0f1e);color:#e2e8f0;border:1px solid var(--b);border-radius:16px;padding:28px}
 footer{background:#05070d;color:#8b96b5;padding:36px 0;margin-top:40px;font-size:.9rem;border-top:1px solid var(--b)}footer a{color:#c9d3ea;margin-right:14px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.hic{width:26px;height:26px;vertical-align:-5px;margin-right:9px}
+.hero{position:relative;overflow:hidden}
+.hero-art{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.hero .w{position:relative;z-index:1}
