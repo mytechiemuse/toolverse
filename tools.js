@@ -1591,6 +1591,102 @@
     out.textContent = 'The strong click starts each group of four beats.';
   }
 
+  function tImageUpscaler(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'image/*' });
+    var scaleSel = h('select'); ['2','3','4'].forEach(function(o){ scaleSel.appendChild(h('option', null, o + '\u00D7 bigger')); });
+    var sharp = h('input', { type: 'range', min: '0', max: '100', value: '45' });
+    var enh = h('input', { type: 'checkbox' }); enh.checked = true;
+    var prev = h('canvas', { style: 'max-width:100%;border-radius:12px;display:none' });
+    var img = null;
+    file.addEventListener('change', function(){
+      var f = file.files[0]; if (!f) return;
+      img = new Image();
+      img.onload = function(){ out.textContent = 'Image loaded: ' + img.width + '\u00D7' + img.height + ' px. Choose the size and press Enhance.'; URL.revokeObjectURL(img.src); };
+      img.src = URL.createObjectURL(f);
+    });
+    box.appendChild(field('Low-quality image', file));
+    var row = h('div'); row.appendChild(field('Upscale', scaleSel)); row.appendChild(field('Sharpening', sharp)); box.appendChild(row);
+    var row2 = h('label'); row2.appendChild(enh); row2.appendChild(document.createTextNode(' Auto-enhance colour & contrast')); box.appendChild(row2);
+    box.appendChild(prev);
+    box.appendChild(btn('Enhance and download', function(){
+      if (!img) { out.textContent = 'Choose an image first.'; return; }
+      out.textContent = 'Working… big images can take a few seconds.';
+      setTimeout(function(){
+        var f = parseInt(scaleSel.value);
+        var tw = img.width*f, th2 = img.height*f, mx = Math.max(tw, th2);
+        if (mx > 4200) { var k = 4200/mx; tw = Math.round(tw*k); th2 = Math.round(th2*k); }
+        // step-upscale for smoother results
+        var cur = document.createElement('canvas'); cur.width = img.width; cur.height = img.height;
+        cur.getContext('2d').drawImage(img, 0, 0);
+        while (cur.width < tw) {
+          var nw = Math.min(tw, Math.round(cur.width*1.5)), nh = Math.round(nw*cur.height/cur.width);
+          var nc = document.createElement('canvas'); nc.width = nw; nc.height = nh;
+          var nctx = nc.getContext('2d'); nctx.imageSmoothingEnabled = true; nctx.imageSmoothingQuality = 'high';
+          nctx.drawImage(cur, 0, 0, nw, nh); cur = nc;
+        }
+        if (enh.checked) { var ectx = cur.getContext('2d'); ectx.filter = 'contrast(1.07) saturate(1.15) brightness(1.02)'; ectx.drawImage(cur, 0, 0); ectx.filter = 'none'; }
+        // unsharp mask
+        var sAmt = parseInt(sharp.value)/100*0.9;
+        if (sAmt > 0) {
+          var ctx = cur.getContext('2d'), id = ctx.getImageData(0, 0, cur.width, cur.height), d = id.data, w = cur.width, hh = cur.height;
+          var src = new Uint8ClampedArray(d), kern = [0,-sAmt,0,-sAmt,1+4*sAmt,-sAmt,0,-sAmt,0];
+          for (var y = 1; y < hh-1; y++) for (var x = 1; x < w-1; x++) {
+            var idx = (y*w+x)*4;
+            for (var ch = 0; ch < 3; ch++) {
+              var sum = 0, ki = 0;
+              for (var ky = -1; ky <= 1; ky++) for (var kx = -1; kx <= 1; kx++) { sum += src[((y+ky)*w+(x+kx))*4+ch]*kern[ki++]; }
+              d[idx+ch] = sum;
+            }
+          }
+          ctx.putImageData(id, 0, 0);
+        }
+        prev.width = cur.width; prev.height = cur.height; prev.getContext('2d').drawImage(cur, 0, 0); prev.style.display = 'block';
+        var a = h('a', { href: cur.toDataURL('image/png'), download: 'enhanced.png' }); a.click();
+        out.textContent = 'Done — enhanced image ' + cur.width + '\u00D7' + cur.height + ' px is downloading.';
+      }, 30);
+    }));
+    out.textContent = 'Enlarges 2–4\u00D7 with smooth scaling, sharpening and colour enhancement. Honest note: this cleans and enlarges — it cannot invent detail that was never in the photo.';
+  }
+  function tVideoEnhancer(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'video/*' });
+    var vid = h('video', { controls: 'true', style: 'width:100%;border-radius:12px;display:none' });
+    var bright = h('input', { type: 'range', min: '70', max: '140', value: '105' });
+    var contr = h('input', { type: 'range', min: '70', max: '150', value: '112' });
+    var sat = h('input', { type: 'range', min: '50', max: '180', value: '118' });
+    var resSel = h('select'); ['Keep original','720p HD','1080p Full HD'].forEach(function(o){ resSel.appendChild(h('option', null, o)); });
+    function filt() { return 'brightness(' + bright.value/100 + ') contrast(' + contr.value/100 + ') saturate(' + sat.value/100 + ')'; }
+    [bright, contr, sat].forEach(function(el){ el.addEventListener('input', function(){ vid.style.filter = filt(); }); });
+    file.addEventListener('change', function(){
+      var f = file.files[0]; if (!f) return;
+      vid.src = URL.createObjectURL(f); vid.style.display = 'block'; vid.style.filter = filt();
+      out.textContent = 'Preview the look with the sliders, then press Enhance.';
+    });
+    box.appendChild(field('Low-quality video', file)); box.appendChild(vid);
+    var r1 = h('div'); r1.appendChild(field('Brightness', bright)); r1.appendChild(field('Contrast', contr)); box.appendChild(r1);
+    var r2 = h('div'); r2.appendChild(field('Colour', sat)); r2.appendChild(field('Output size', resSel)); box.appendChild(r2);
+    box.appendChild(btn('Enhance and download', function(){
+      if (!vid.src) { out.textContent = 'Choose a video first.'; return; }
+      try {
+        var vw = vid.videoWidth, vh = vid.videoHeight, target = [0, 720, 1080][resSel.selectedIndex];
+        var oh = target ? Math.min(target, vh*1.5) : vh, ow = Math.round(vw*oh/vh);
+        var cv = document.createElement('canvas'); cv.width = ow - (ow % 2); cv.height = oh - (oh % 2);
+        var ctx = cv.getContext('2d');
+        var stream = cv.captureStream(30);
+        var AC = new (window.AudioContext || window.webkitAudioContext)();
+        try { var msrc = AC.createMediaElementSource(vid); var dest = AC.createMediaStreamDestination(); msrc.connect(dest); dest.stream.getAudioTracks().forEach(function(t){ stream.addTrack(t); }); } catch (e) {}
+        var rec = new MediaRecorder(stream, { mimeType: 'video/webm' }), chunks = [];
+        rec.ondataavailable = function(e){ if (e.data.size) chunks.push(e.data); };
+        rec.onstop = function(){ saveBlob(new Blob(chunks, { type: 'video/webm' }), 'enhanced-video.webm'); out.textContent = 'Done — your enhanced video is downloading (WebM format, plays in Chrome and most apps).'; };
+        function loop(){ if (vid.paused || vid.ended) return; ctx.filter = filt(); ctx.drawImage(vid, 0, 0, cv.width, cv.height); out.textContent = 'Enhancing… ' + Math.round(vid.currentTime/Math.max(1, vid.duration)*100) + '% — keep this tab open.'; requestAnimationFrame(loop); }
+        vid.currentTime = 0; vid.play(); rec.start(200); loop();
+        vid.onended = function(){ setTimeout(function(){ rec.stop(); }, 300); };
+      } catch (err) { out.textContent = 'Your browser could not process this video. Try Chrome and a shorter clip.'; }
+    }));
+    out.textContent = 'Boosts brightness, contrast and colour and can upscale the size. It processes in real time — a 1-minute video takes about 1 minute. Colour and clarity improve; detail that was never recorded cannot be created.';
+  }
+
   /* ---------- dispatch ---------- */
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
@@ -1613,7 +1709,8 @@
     'gpa-calculator': tGpa, 'study-timer': tStudyTimer, 'quadratic-solver': tQuadratic, 'roman-numeral-converter': tRoman, 'gst-vat-calculator': tGst, 'profit-margin-calculator': tMargin, 'break-even-calculator': tBreakeven, 'invoice-generator': tInvoice, 'golden-hour-calculator': tGoldenHour, 'depth-of-field-calculator': tDof, 'print-size-calculator': tPrintSize, 'rule-500-calculator': t500Rule,
     'youtube-money-calculator': tYtMoney, 'hashtag-generator': tHashtags, 'video-file-size-calculator': tVideoSize, 'upload-time-calculator': tUploadTime, 'slow-motion-calculator': tSlowMo, 'film-storage-calculator': tFilmStorage, 'call-sheet-generator': tCallSheet, 'shot-list-generator': tShotList,
     'document-scanner': tScanner, 'notes': tNotes, 'code-snippets': tSnippets, 'document-redaction': tRedact,
-    'vocal-remover': tVocalRemover, 'audio-trimmer': tAudioTrimmer, 'audio-speed-changer': tSpeedChanger, 'audio-enhancer': tAudioEnhancer, 'metronome': tMetronome
+    'vocal-remover': tVocalRemover, 'audio-trimmer': tAudioTrimmer, 'audio-speed-changer': tSpeedChanger, 'audio-enhancer': tAudioEnhancer, 'metronome': tMetronome,
+    'image-upscaler': tImageUpscaler, 'video-enhancer': tVideoEnhancer
   };
   function init() {
     var box = document.getElementById('tool');
