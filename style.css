@@ -33,3 +33,9 @@ footer{background:#05070d;color:#8b96b5;padding:36px 0;margin-top:40px;font-size
 .hero{position:relative;overflow:hidden}
 .hero-art{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .hero .w{position:relative;z-index:1}
+
+.logo{font-size:27px;font-weight:900;letter-spacing:.02em}
+.logo b{background:linear-gradient(180deg,#fdf3d0,#f3d98b 45%,#cfa14f 75%,#9a742f);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lgmark{width:38px;height:38px}
+.brandbig{font-size:clamp(44px,9vw,72px);font-weight:900;letter-spacing:.03em;line-height:1;background:linear-gradient(180deg,#fdf3d0 15%,#f3d98b 45%,#cfa14f 72%,#9a742f);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 rgba(0,0,0,.5)) drop-shadow(0 12px 24px rgba(0,0,0,.35));margin-bottom:6px}
+.hero-art{opacity:.45}
