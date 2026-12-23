@@ -1,4 +1,4 @@
-/* TOOLVERSE — shared tool engine. Every tool page has <div id="tool" data-t="slug">
+/* GEARQO — shared tool engine. Every tool page has <div id="tool" data-t="slug">
    and loads this file; the matching builder renders a working tool into that div.
    Everything runs locally in the visitor's browser; nothing is uploaded. */
 (function () {

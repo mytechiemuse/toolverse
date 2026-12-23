@@ -1,0 +1,17 @@
+{
+ "name": "Gearqo",
+ "short_name": "Gearqo",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#06080f",
+ "theme_color": "#06080f",
+ "icons": [
+  {
+   "src": "icon.svg",
+   "sizes": "any",
+   "type": "image/svg+xml",
+   "purpose": "any"
+  }
+ ]
+}
