@@ -1324,6 +1324,97 @@
     box.appendChild(btn('Print / Save as PDF', function(){ window.print(); }));
   }
 
+  function tScanner(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'image/*' });
+    var mode = h('select'); ['Colour scan','Greyscale','Black & white document'].forEach(function(o){ mode.appendChild(h('option', null, o)); });
+    var th = h('input', { type: 'range', min: '80', max: '220', value: '150' });
+    var cv = h('canvas', { style: 'max-width:100%;border-radius:12px;display:none' });
+    var img = null;
+    function draw() {
+      if (!img) return;
+      var scale = Math.min(1, 1500/Math.max(img.width, img.height));
+      cv.width = Math.round(img.width*scale); cv.height = Math.round(img.height*scale);
+      var ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, cv.width, cv.height);
+      var id = ctx.getImageData(0, 0, cv.width, cv.height), d = id.data, m = mode.selectedIndex, t = parseInt(th.value);
+      for (var i = 0; i < d.length; i += 4) {
+        var g = 0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2];
+        if (m === 0) { var f = 1.25; d[i] = (d[i]-128)*f + 140; d[i+1] = (d[i+1]-128)*f + 140; d[i+2] = (d[i+2]-128)*f + 140; }
+        else if (m === 1) { var g2 = (g-128)*1.3 + 138; d[i] = d[i+1] = d[i+2] = g2; }
+        else { var v = g > t ? 255 : 30; d[i] = d[i+1] = d[i+2] = v; }
+      }
+      ctx.putImageData(id, 0, 0); cv.style.display = 'block';
+      out.textContent = 'Scan ready — download it as an image or a PDF.';
+    }
+    file.addEventListener('change', function(){
+      var f = file.files[0]; if (!f) return;
+      img = new Image(); img.onload = function(){ draw(); URL.revokeObjectURL(img.src); }; img.src = URL.createObjectURL(f);
+    });
+    [mode, th].forEach(function(el){ el.addEventListener('input', draw); });
+    box.appendChild(field('Photo of the document', file));
+    var row = h('div'); row.appendChild(field('Scan style', mode)); row.appendChild(field('B&W sharpness', th)); box.appendChild(row);
+    box.appendChild(cv);
+    box.appendChild(btn('Download scanned image', function(){ if (!img) { out.textContent = 'Choose a photo first.'; return; } var a = h('a', { href: cv.toDataURL('image/png'), download: 'scan.png' }); a.click(); }));
+    box.appendChild(btn('Download as PDF', function(){
+      if (!img) { out.textContent = 'Choose a photo first.'; return; }
+      if (!window.jspdf) { out.textContent = 'PDF library is still loading — try again in a few seconds.'; return; }
+      var pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+      var pw = 210, ph = 297, iw = pw - 16, ih = iw*cv.height/cv.width; if (ih > ph - 16) { ih = ph - 16; iw = ih*cv.width/cv.height; }
+      pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', (pw-iw)/2, 8, iw, ih); pdf.save('scan.pdf');
+    }));
+    out.textContent = 'Take a photo of any paper — bill, certificate, notes — and turn it into a clean scan. Everything happens on your device.';
+  }
+  function tNotes(box) {
+    var out = res(box);
+    var KEY = 'gearqo-notes';
+    var title = h('input', { type: 'text', placeholder: 'Note title' });
+    var body = h('textarea', { rows: '6', placeholder: 'Write your note…' });
+    var list = h('div');
+    function load() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { return []; } }
+    function saveAll(a) { try { localStorage.setItem(KEY, JSON.stringify(a)); } catch (e) {} }
+    function render() {
+      var a = load(); list.innerHTML = '';
+      if (!a.length) { list.appendChild(h('p', null, 'No saved notes yet.')); return; }
+      a.forEach(function(n, i) {
+        var row = h('div', { style: 'display:flex;gap:8px;align-items:center;margin:6px 0' });
+        row.appendChild(h('b', { style: 'flex:1' }, n.t || 'Untitled'));
+        row.appendChild(btn('Open', function(){ title.value = n.t; body.value = n.b; }));
+        row.appendChild(btn('Delete', function(){ var x = load(); x.splice(i, 1); saveAll(x); render(); }));
+        list.appendChild(row);
+      });
+    }
+    box.appendChild(field('Title', title)); box.appendChild(field('Note', body));
+    box.appendChild(btn('Save note', function(){ var a = load(); a.unshift({ t: title.value, b: body.value }); saveAll(a); render(); out.textContent = 'Note saved in this browser.'; }));
+    box.appendChild(btn('Download as .txt', function(){ var a2 = h('a', { href: URL.createObjectURL(new Blob([(title.value ? title.value + '\n\n' : '') + body.value], { type: 'text/plain' })), download: (title.value || 'note') + '.txt' }); a2.click(); }));
+    box.appendChild(list); render();
+    out.textContent = 'Notes are saved only in this browser, on this device.';
+  }
+  function tSnippets(box) {
+    var out = res(box);
+    var KEY = 'gearqo-snippets';
+    var title = h('input', { type: 'text', placeholder: 'Snippet name — e.g. Centre a div' });
+    var lang = h('select'); ['JavaScript','HTML','CSS','Python','SQL','Other'].forEach(function(o){ lang.appendChild(h('option', null, o)); });
+    var code = h('textarea', { rows: '6', placeholder: 'Paste your code…' });
+    var list = h('div');
+    function load() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { return []; } }
+    function saveAll(a) { try { localStorage.setItem(KEY, JSON.stringify(a)); } catch (e) {} }
+    function render() {
+      var a = load(); list.innerHTML = '';
+      if (!a.length) { list.appendChild(h('p', null, 'No snippets saved yet.')); return; }
+      a.forEach(function(n, i) {
+        var row = h('div', { style: 'display:flex;gap:8px;align-items:center;margin:6px 0' });
+        row.appendChild(h('b', { style: 'flex:1' }, (n.t || 'Snippet') + ' · ' + n.l));
+        row.appendChild(btn('Copy', function(){ copyText(n.c, out, 'Snippet copied.'); }));
+        row.appendChild(btn('Delete', function(){ var x = load(); x.splice(i, 1); saveAll(x); render(); }));
+        list.appendChild(row);
+      });
+    }
+    box.appendChild(field('Name', title)); box.appendChild(field('Language', lang)); box.appendChild(field('Code', code));
+    box.appendChild(btn('Save snippet', function(){ if (!code.value.trim()) { out.textContent = 'Paste some code first.'; return; } var a = load(); a.unshift({ t: title.value, l: lang.value, c: code.value }); saveAll(a); render(); out.textContent = 'Snippet saved in this browser.'; }));
+    box.appendChild(list); render();
+    out.textContent = 'Your personal code library — saved only in this browser.';
+  }
+
   /* ---------- dispatch ---------- */
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
@@ -1344,7 +1435,8 @@
     'color-palette-generator': tPalette, 'gradient-generator': tGradient, 'contrast-checker': tContrast, 'aspect-ratio-calculator': tAspect, 'image-color-picker': tImgColorPicker, 'lorem-ipsum-generator': tLorem, 'px-to-rem-converter': tPxRem, 'box-shadow-generator': tShadow,
     'uuid-generator': tUuid, 'timestamp-converter': tTimestamp, 'resume-builder': tResume, 'cover-letter-generator': tCoverLetter, 'salary-converter': tSalary, 'date-calculator': tDateCalc,
     'gpa-calculator': tGpa, 'study-timer': tStudyTimer, 'quadratic-solver': tQuadratic, 'roman-numeral-converter': tRoman, 'gst-vat-calculator': tGst, 'profit-margin-calculator': tMargin, 'break-even-calculator': tBreakeven, 'invoice-generator': tInvoice, 'golden-hour-calculator': tGoldenHour, 'depth-of-field-calculator': tDof, 'print-size-calculator': tPrintSize, 'rule-500-calculator': t500Rule,
-    'youtube-money-calculator': tYtMoney, 'hashtag-generator': tHashtags, 'video-file-size-calculator': tVideoSize, 'upload-time-calculator': tUploadTime, 'slow-motion-calculator': tSlowMo, 'film-storage-calculator': tFilmStorage, 'call-sheet-generator': tCallSheet, 'shot-list-generator': tShotList
+    'youtube-money-calculator': tYtMoney, 'hashtag-generator': tHashtags, 'video-file-size-calculator': tVideoSize, 'upload-time-calculator': tUploadTime, 'slow-motion-calculator': tSlowMo, 'film-storage-calculator': tFilmStorage, 'call-sheet-generator': tCallSheet, 'shot-list-generator': tShotList,
+    'document-scanner': tScanner, 'notes': tNotes, 'code-snippets': tSnippets
   };
   function init() {
     var box = document.getElementById('tool');
