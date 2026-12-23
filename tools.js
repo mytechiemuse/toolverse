@@ -1,107 +1,528 @@
-"use strict";
-const $=(s,r=document)=>r.querySelector(s),T={};
-const h=(r,x)=>{r.innerHTML=x};
-const dl=(b,n)=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click()};
-const num=(r,i)=>parseFloat($('#'+i,r).value);
-const f=(n,d=2)=>isFinite(n)?(+n.toFixed(d)).toLocaleString():'—';
-const cp=(r,s)=>navigator.clipboard&&navigator.clipboard.writeText($(s,r).value);
+/* TOOLVERSE — shared tool engine. Every tool page has <div id="tool" data-t="slug">
+   and loads this file; the matching builder renders a working tool into that div.
+   Everything runs locally in the visitor's browser; nothing is uploaded. */
+(function () {
+  'use strict';
 
-/* ---------- image tools (all processed locally with canvas) ---------- */
-function IMG(r,opts,proc){
- h(r,`<label>Choose an image<input type=file id=f accept="image/*"></label><div class=row>${opts}</div><p id=o aria-live=polite>Select an image to begin.</p><img id=p alt="Processed image preview" style="max-width:100%" hidden><br><button class=btn id=d disabled>Download</button>`);
- let im,blob,ext;const g=i=>$('#'+i,r);
- const run=()=>{if(!im)return;const c=document.createElement('canvas');const[m,q,e]=proc(im,c,g);c.toBlob(b=>{if(!b){g('o').textContent='This format is not supported by your browser.';return}blob=b;ext=e;g('p').src=URL.createObjectURL(b);g('p').hidden=false;g('o').textContent=`${c.width}×${c.height}px · ${(b.size/1024).toFixed(1)} KB`;g('d').disabled=false},m,q)};
- g('f').onchange=e=>{const fl=e.target.files[0];if(!fl)return;im=new Image();im.onload=run;im.onerror=()=>{g('o').textContent='Could not read this file as an image.'};im.src=URL.createObjectURL(fl)};
- r.addEventListener('input',e=>{if(e.target.id!='f')run()});
- g('d').onclick=()=>dl(blob,'toolverse-image.'+ext);
-}
-const dr=(c,im,w,H,bg)=>{c.width=w;c.height=H;const x=c.getContext('2d');if(bg){x.fillStyle=bg;x.fillRect(0,0,w,H)}x.drawImage(im,0,0,w,H)};
-T['image-compressor']=r=>IMG(r,'<label>Quality <input id=q type=range min=10 max=95 value=70></label>',(im,c,g)=>{dr(c,im,im.width,im.height,'#fff');return['image/jpeg',g('q').value/100,'jpg']});
-T['image-resizer']=r=>IMG(r,'<label>Width (px)<input id=w type=number min=1 max=8000 placeholder=auto></label><label>Height (px)<input id=hh type=number min=1 max=8000 placeholder=auto></label>',(im,c,g)=>{let w=+g('w').value,H=+g('hh').value;if(!w&&!H){w=im.width;H=im.height}else if(!H)H=Math.round(w*im.height/im.width);else if(!w)w=Math.round(H*im.width/im.height);dr(c,im,Math.min(w,8000),Math.min(H,8000));return['image/png',1,'png']});
-T['jpg-to-png-converter']=r=>IMG(r,'',(im,c)=>{dr(c,im,im.width,im.height);return['image/png',1,'png']});
-T['png-to-jpg-converter']=r=>IMG(r,'<label>Quality <input id=q type=range min=40 max=100 value=92></label>',(im,c,g)=>{dr(c,im,im.width,im.height,'#fff');return['image/jpeg',g('q').value/100,'jpg']});
-T['image-to-webp-converter']=r=>IMG(r,'<label>Quality <input id=q type=range min=30 max=100 value=85></label>',(im,c,g)=>{dr(c,im,im.width,im.height);return['image/webp',g('q').value/100,'webp']});
-T['image-cropper']=r=>IMG(r,'<label>X<input id=x type=number min=0 value=0></label><label>Y<input id=y type=number min=0 value=0></label><label>Width<input id=w type=number min=1 placeholder=full></label><label>Height<input id=hh type=number min=1 placeholder=full></label>',(im,c,g)=>{const x=Math.min(+g('x').value||0,im.width-1),y=Math.min(+g('y').value||0,im.height-1),w=Math.min(+g('w').value||im.width,im.width-x),H=Math.min(+g('hh').value||im.height,im.height-y);c.width=w;c.height=H;c.getContext('2d').drawImage(im,x,y,w,H,0,0,w,H);return['image/png',1,'png']});
-T['image-background-color-changer']=r=>IMG(r,'<label>Background colour<input id=k type=color value="#0b1530"></label>',(im,c,g)=>{dr(c,im,im.width,im.height,g('k').value);return['image/png',1,'png']});
-T['image-preview-tool']=r=>IMG(r,'',(im,c)=>{dr(c,im,im.width,im.height);return['image/png',1,'png']});
+  /* ---------- pure math (also unit-tested) ---------- */
+  var TV = {
+    bmi: function (kg, cm) {
+      if (!kg || !cm) return null;
+      var m = cm / 100, v = kg / (m * m);
+      var cat = v < 18.5 ? 'Underweight' : v < 25 ? 'Normal' : v < 30 ? 'Overweight' : 'Obese';
+      return { value: Math.round(v * 10) / 10, category: cat };
+    },
+    loan: function (amount, ratePct, years) {
+      if (!amount || !years) return null;
+      var r = (ratePct || 0) / 1200, n = years * 12, pmt;
+      if (r === 0) pmt = amount / n;
+      else { var f = Math.pow(1 + r, n); pmt = amount * r * f / (f - 1); }
+      return { monthly: Math.round(pmt * 100) / 100, total: Math.round(pmt * n * 100) / 100, interest: Math.round((pmt * n - amount) * 100) / 100 };
+    },
+    age: function (dob, now) {
+      if (!(dob instanceof Date) || isNaN(dob) || dob > now) return null;
+      var y = now.getFullYear() - dob.getFullYear();
+      var m = now.getMonth() - dob.getMonth();
+      var d = now.getDate() - dob.getDate();
+      if (d < 0) { m--; d += new Date(now.getFullYear(), now.getMonth(), 0).getDate(); }
+      if (m < 0) { y--; m += 12; }
+      var totalDays = Math.floor((now - dob) / 86400000);
+      return { years: y, months: m, days: d, totalDays: totalDays };
+    },
+    pctOf: function (x, y) { return x / 100 * y; },
+    whatPct: function (x, y) { return y === 0 ? null : x / y * 100; },
+    pctChange: function (a, b) { return a === 0 ? null : (b - a) / a * 100; },
+    discount: function (price, pct) { var off = price * pct / 100; return { off: off, final: price - off }; }
+  };
+  if (typeof window !== 'undefined') window.TV = TV;
+  if (typeof module !== 'undefined' && module.exports) module.exports = TV;
 
-/* ---------- text tools ---------- */
-function TXT(r,x,fn,out=1){
- h(r,`<label>Input<textarea id=i rows=8></textarea></label><div class=row>${x}</div>${out?'<label>Result<textarea id=o rows=8 readonly></textarea></label><button class=btn id=cp>Copy result</button>':'<div class=res id=o aria-live=polite></div>'}`);
- const run=()=>{let v;try{v=fn($('#i',r).value,r)}catch(e){v='Error: '+e.message;out=out}out?$('#o',r).value=v:$('#o',r).innerHTML=v};
- r.oninput=run;r.onchange=run;run();if(out)$('#cp',r).onclick=()=>cp(r,'#o');
-}
-T['word-counter']=r=>TXT(r,'',t=>{const w=(t.match(/\S+/g)||[]).length;return `<b>${w}</b> words · <b>${t.length}</b> characters · <b>${(t.match(/[.!?]+/g)||[]).length}</b> sentences · <b>${t.split(/\n\s*\n/).filter(x=>x.trim()).length}</b> paragraphs · about <b>${Math.ceil(w/238)}</b> min read`},0);
-T['character-counter']=r=>TXT(r,'',t=>`<b>${[...t].length}</b> characters · <b>${t.replace(/\s/g,'').length}</b> without spaces · <b>${t?t.split('\n').length:0}</b> lines`,0);
-T['text-case-converter']=r=>TXT(r,'<label>Case <select id=m><option value=u>UPPERCASE<option value=l>lowercase<option value=t>Title Case<option value=s>Sentence case<option value=c>camelCase</select></label>',(t,r)=>{const l=t.toLowerCase();return{u:t.toUpperCase(),l,t:l.replace(/\b\w/g,c=>c.toUpperCase()),s:l.replace(/(^\s*|[.!?]\s+)([a-z])/g,(a,b,c)=>b+c.toUpperCase()),c:l.replace(/[^a-z0-9]+(.)/g,(a,c)=>c.toUpperCase())}[$('#m',r).value]});
-T['remove-duplicate-lines']=r=>TXT(r,'<label><input type=checkbox id=c> Ignore letter case</label>',(t,r)=>{const s=new Set,ic=$('#c',r).checked;return t.split('\n').filter(l=>{const k=ic?l.toLowerCase():l;if(s.has(k))return false;s.add(k);return true}).join('\n')});
-T['text-reverser']=r=>TXT(r,'<label>Mode <select id=m><option value=c>Reverse characters<option value=w>Reverse word order<option value=l>Reverse line order</select></label>',(t,r)=>{const m=$('#m',r).value;return m=='c'?[...t].reverse().join(''):m=='w'?t.split(/\s+/).reverse().join(' '):t.split('\n').reverse().join('\n')});
-T['lorem-ipsum-generator']=r=>{h(r,'<label>Paragraphs (1-50)<input id=n type=number min=1 max=50 value=3></label><button class=btn id=g>Generate</button><button class=btn id=cp>Copy</button><label>Result<textarea id=o rows=10 readonly></textarea></label>');
- const W='lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua enim ad minim veniam quis nostrud exercitation ullamco laboris nisi aliquip ex ea commodo consequat'.split(' ');
- const rnd=n=>crypto.getRandomValues(new Uint32Array(1))[0]%n;
- const g=()=>{const n=Math.min(50,Math.max(1,+$('#n',r).value||1));$('#o',r).value=Array.from({length:n},()=>{const s=[];for(let k=4+rnd(3);k--;){const w=Array.from({length:8+rnd(8)},()=>W[rnd(W.length)]).join(' ');s.push(w[0].toUpperCase()+w.slice(1)+'.')}return s.join(' ')}).join('\n\n')};
- $('#g',r).onclick=g;$('#cp',r).onclick=()=>cp(r,'#o');g()};
+  if (typeof document === 'undefined') return;
 
-/* ---------- calculators ---------- */
-function CALC(r,fs,fn){
- h(r,'<div class=row>'+fs.map(([i,l,v,t])=>`<label>${l}<input id=${i} type=${t||'number'} value="${v}" step=any></label>`).join('')+'</div><div class=res id=o aria-live=polite></div>');
- const run=()=>{const v=fs.map(([i,,,t])=>t?$('#'+i,r).value:num(r,i));$('#o',r).innerHTML=v.some(x=>x!==x)?'Please enter valid numbers.':fn(...v)};
- r.oninput=run;run();
-}
-T['percentage-calculator']=r=>CALC(r,[['a','Value A',20],['b','Value B',150]],(a,b)=>`<p>${f(a)}% of ${f(b)} = <b>${f(a*b/100)}</b></p><p>${f(a)} is <b>${f(a/b*100)}%</b> of ${f(b)}</p><p>Change from ${f(a)} to ${f(b)}: <b>${f((b-a)/a*100)}%</b></p>`);
-T['age-calculator']=r=>CALC(r,[['d','Date of birth','2000-01-01','date']],d=>{if(!d)return'Pick a date of birth.';const b=new Date(d),n=new Date();if(b>n)return'Date of birth is in the future.';let y=n.getFullYear()-b.getFullYear(),m=n.getMonth()-b.getMonth(),D=n.getDate()-b.getDate();if(D<0){m--;D+=new Date(n.getFullYear(),n.getMonth(),0).getDate()}if(m<0){y--;m+=12}return`<b>${y}</b> years, <b>${m}</b> months, <b>${D}</b> days · ${f((n-b)/864e5,0)} days old`});
-T['bmi-calculator']=r=>CALC(r,[['k','Weight (kg)',70],['c','Height (cm)',175]],(k,c)=>{if(k<=0||c<=0)return'Enter positive values.';const b=k/(c/100)**2;return`BMI <b>${f(b,1)}</b> — ${b<18.5?'Underweight':b<25?'Normal weight':b<30?'Overweight':'Obese'}. General guide only, not medical advice.`});
-T['loan-calculator']=r=>CALC(r,[['p','Loan amount',100000],['r','Annual interest rate (%)',7],['y','Term (years)',10]],(p,rt,y)=>{if(p<=0||y<=0||rt<0)return'Enter valid positive values.';const n=y*12,i=rt/1200,m=i?p*i/(1-(1+i)**-n):p/n;return`Monthly payment <b>${f(m)}</b> · Total paid <b>${f(m*n)}</b> · Total interest <b>${f(m*n-p)}</b>`});
-T['discount-calculator']=r=>CALC(r,[['p','Original price',100],['d','Discount (%)',25]],(p,d)=>`Final price <b>${f(p*(1-d/100))}</b> · You save <b>${f(p*d/100)}</b>`);
-T['scientific-calculator']=r=>{h(r,'<label>Expression<input id=e value="sin(30)*2+sqrt(16)" autocomplete=off></label><label>Angles <select id=a><option value=d>Degrees<option value=r>Radians</select></label><div class=keys></div><button class=btn id=g>Calculate</button><div class=res id=o aria-live=polite></div>');
- const ev=()=>{try{let s=$('#e',r).value.replace(/\s+/g,'');if(!/^[\d+\-*/().^%a-z]*$/i.test(s))throw Error();
-  s=s.replace(/[a-z]+/gi,w=>{w=w.toLowerCase();if(w=='pi')return Math.PI;if(w=='e')return Math.E;if(!['sin','cos','tan','sqrt','log','ln','abs'].includes(w))throw Error();return'F.'+w}).replace(/\^/g,'**');
-  const D=$('#a',r).value=='d'?Math.PI/180:1,F={sin:x=>Math.sin(x*D),cos:x=>Math.cos(x*D),tan:x=>Math.tan(x*D),sqrt:Math.sqrt,log:Math.log10,ln:Math.log,abs:Math.abs};
-  const v=Function('F','"use strict";return('+s+')')(F);$('#o',r).textContent=isFinite(v)?'= '+f(v,10):'Math error'}catch(x){$('#o',r).textContent='Error: please check your expression'}};
- const K='7 8 9 / ( ) 4 5 6 * sin( cos( 1 2 3 - tan( log( 0 . ^ + sqrt( ln( pi e % C ⌫'.split(' ');
- $('.keys',r).innerHTML=K.map(k=>`<button type=button>${k}</button>`).join('');
- $('.keys',r).onclick=e=>{if(e.target.tagName!='BUTTON')return;const k=e.target.textContent,i=$('#e',r);i.value=k=='C'?'':k=='⌫'?i.value.slice(0,-1):i.value+k;ev()};
- $('#g',r).onclick=ev;r.oninput=ev;ev()};
+  /* ---------- DOM helpers ---------- */
+  function h(tag, attrs, text) {
+    var e = document.createElement(tag);
+    if (attrs) for (var k in attrs) { if (k === 'class') e.className = attrs[k]; else e.setAttribute(k, attrs[k]); }
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function field(labelText, input) {
+    var l = h('label', null, labelText); l.appendChild(input); return l;
+  }
+  function num(attrs) { var i = h('input', attrs || {}); i.type = 'number'; return i; }
+  function txt(attrs) { var i = h('input', attrs || {}); i.type = 'text'; return i; }
+  function area(rows) { var t = h('textarea', { rows: rows || 6 }); return t; }
+  function btn(label, fn) { var b = h('button', { 'class': 'btn', type: 'button' }, label); b.addEventListener('click', fn); return b; }
+  function res(box) { var r = h('div', { 'class': 'res' }); box.appendChild(r); return r; }
+  function fmt(n) { return (Math.round(n * 100) / 100).toLocaleString('en-US'); }
+  function download(url, name) { var a = h('a', { href: url, download: name }); document.body.appendChild(a); a.click(); a.remove(); }
+  function fileToImg(file, cb) {
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function () { cb(img, url); };
+    img.src = url;
+  }
+  function canvasOut(img, w, hh, type, quality) {
+    var c = document.createElement('canvas'); c.width = w; c.height = hh;
+    c.getContext('2d').drawImage(img, 0, 0, w, hh);
+    return c;
+  }
 
-/* ---------- developer tools ---------- */
-T['json-formatter']=r=>{h(r,'<label>JSON<textarea id=i rows=10 spellcheck=false>{"name":"TOOLVERSE","tools":30}</textarea></label><div class=row><button class=btn id=f>Format</button><button class=btn id=m>Minify</button><button class=btn id=cp>Copy</button></div><div class=res id=er aria-live=polite></div>');
- const g=n=>{try{const j=JSON.parse($('#i',r).value);$('#i',r).value=JSON.stringify(j,null,n);$('#er',r).textContent='Valid JSON ✓'}catch(e){$('#er',r).textContent='Invalid JSON: '+e.message}};
- $('#f',r).onclick=()=>g(2);$('#m',r).onclick=()=>g(0);$('#cp',r).onclick=()=>cp(r,'#i')};
-T['base64-encoder-decoder']=r=>TXT(r,'<label>Mode <select id=m><option value=e>Encode<option value=d>Decode</select></label>',(t,r)=>$('#m',r).value=='e'?btoa(unescape(encodeURIComponent(t))):decodeURIComponent(escape(atob(t.trim()))));
-T['url-encoder-decoder']=r=>TXT(r,'<label>Mode <select id=m><option value=e>Encode<option value=d>Decode</select></label>',(t,r)=>$('#m',r).value=='e'?encodeURIComponent(t):decodeURIComponent(t));
-T['html-minifier']=r=>TXT(r,'',t=>t.replace(/<!--[\s\S]*?-->/g,'').replace(/>\s+</g,'><').replace(/\s{2,}/g,' ').trim());
-T['color-code-converter']=r=>{h(r,'<div class=row><label>Pick a colour<input id=p type=color value="#0ea5e9"></label><label>HEX code<input id=x value="#0ea5e9"></label></div><div class=res id=o aria-live=polite></div>');
- const run=s=>{const m=/^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(s.trim());if(!m){$('#o',r).textContent='Enter a valid HEX code such as #0ea5e9';return}let x=m[1];if(x.length==3)x=[...x].map(c=>c+c).join('');const[R,G,B]=[0,2,4].map(i=>parseInt(x.substr(i,2),16)),a=[R,G,B].map(v=>v/255),mx=Math.max(...a),mn=Math.min(...a),l=(mx+mn)/2,d=mx-mn;let H=0,S=0;if(d){S=d/(1-Math.abs(2*l-1));H=mx==a[0]?((a[1]-a[2])/d)%6:mx==a[1]?(a[2]-a[0])/d+2:(a[0]-a[1])/d+4;H=(H*60+360)%360}
-  $('#o',r).innerHTML=`<p>HEX <b>#${x.toUpperCase()}</b></p><p>RGB <b>rgb(${R}, ${G}, ${B})</b></p><p>HSL <b>hsl(${Math.round(H)}, ${Math.round(S*100)}%, ${Math.round(l*100)}%)</b></p>`;return x};
- $('#p',r).oninput=e=>{$('#x',r).value=e.target.value;run(e.target.value)};
- $('#x',r).oninput=e=>{const x=run(e.target.value);if(x)$('#p',r).value='#'+x.toLowerCase().padStart(6,'0')};run('#0ea5e9')};
+  /* ---------- text tools ---------- */
+  function tWordCounter(box) {
+    var ta = area(8); ta.placeholder = 'Type or paste your text here…';
+    var r = res(box);
+    function upd() {
+      var v = ta.value;
+      var words = (v.match(/\S+/g) || []).length;
+      var chars = v.length, noSp = v.replace(/\s/g, '').length;
+      var sents = (v.match(/[.!?]+(\s|$)/g) || []).length;
+      var paras = v.split(/\n\s*\n/).filter(function (p) { return p.trim(); }).length;
+      r.innerHTML = '';
+      r.appendChild(h('p', null, 'Words: ' + words + ' · Characters: ' + chars + ' · Characters (no spaces): ' + noSp));
+      r.appendChild(h('p', null, 'Sentences: ' + sents + ' · Paragraphs: ' + paras + ' · Reading time: ~' + Math.max(1, Math.round(words / 200)) + ' min'));
+    }
+    ta.addEventListener('input', upd);
+    box.appendChild(field('Your text', ta)); upd();
+  }
+  function tCharCounter(box) {
+    var ta = area(6); ta.placeholder = 'Type or paste your text here…';
+    var r = res(box);
+    function upd() {
+      var v = ta.value;
+      var lines = v === '' ? 0 : v.split('\n').length;
+      r.textContent = 'Characters: ' + v.length + ' · Without spaces: ' + v.replace(/\s/g, '').length + ' · Lines: ' + lines;
+    }
+    ta.addEventListener('input', upd);
+    box.appendChild(field('Your text', ta)); upd();
+  }
+  function tCase(box) {
+    var ta = area(6); ta.placeholder = 'Type or paste your text here…';
+    var row = h('div');
+    function conv(fn) { return function () { ta.value = fn(ta.value); }; }
+    row.appendChild(btn('UPPERCASE', conv(function (v) { return v.toUpperCase(); })));
+    row.appendChild(btn('lowercase', conv(function (v) { return v.toLowerCase(); })));
+    row.appendChild(btn('Title Case', conv(function (v) { return v.toLowerCase().replace(/\b\w/g, function (c) { return c.toUpperCase(); }); })));
+    row.appendChild(btn('Sentence case', conv(function (v) { return v.toLowerCase().replace(/(^\s*\w|[.!?]\s*\w)/g, function (c) { return c.toUpperCase(); }); })));
+    row.appendChild(btn('Copy', function () { ta.select(); document.execCommand('copy'); }));
+    box.appendChild(field('Your text', ta)); box.appendChild(row);
+  }
+  function tReverse(box) {
+    var ta = area(5); var r = res(box);
+    ta.addEventListener('input', function () { r.textContent = ta.value.split('').reverse().join(''); });
+    box.appendChild(field('Your text', ta));
+  }
+  function tDedupe(box) {
+    var ta = area(8); var r = res(box);
+    function upd() {
+      var seen = {}, out = [];
+      ta.value.split('\n').forEach(function (l) { if (!seen[l]) { seen[l] = 1; out.push(l); } });
+      r.textContent = out.join('\n');
+    }
+    ta.addEventListener('input', upd);
+    box.appendChild(field('Lines (duplicates are removed in the result below)', ta));
+  }
+  function tLorem(box) {
+    var n = num({ min: 1, max: 50, value: 3 });
+    var r = res(box);
+    var words = 'lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua enim ad minim veniam quis nostrud exercitation ullamco laboris nisi aliquip ex ea commodo consequat duis aute irure in reprehenderit voluptate velit esse cillum eu fugiat nulla pariatur excepteur sint occaecat cupidatat non proident sunt culpa qui officia deserunt mollit anim id est laborum'.split(' ');
+    function gen() {
+      var paras = [];
+      for (var p = 0; p < (parseInt(n.value, 10) || 1); p++) {
+        var s = [];
+        for (var i = 0; i < 45; i++) s.push(words[Math.floor(Math.random() * words.length)]);
+        var t = s.join(' '); paras.push(t.charAt(0).toUpperCase() + t.slice(1) + '.');
+      }
+      r.textContent = paras.join('\n\n');
+    }
+    n.addEventListener('input', gen);
+    box.appendChild(field('Paragraphs', n)); gen();
+  }
+  function tBase64(box) {
+    var ta = area(5); var r = res(box);
+    function enc() { try { r.textContent = btoa(String.fromCharCode.apply(null, new TextEncoder().encode(ta.value))); } catch (e) { r.textContent = 'Error: ' + e.message; } }
+    function dec() { try { var bin = atob(ta.value.trim()); var bytes = Uint8Array.from(bin, function (c) { return c.charCodeAt(0); }); r.textContent = new TextDecoder().decode(bytes); } catch (e) { r.textContent = 'Invalid Base64 input.'; } }
+    var row = h('div'); row.appendChild(btn('Encode', enc)); row.appendChild(btn('Decode', dec));
+    box.appendChild(field('Text / Base64', ta)); box.appendChild(row);
+  }
+  function tUrl(box) {
+    var ta = area(4); var r = res(box);
+    var row = h('div');
+    row.appendChild(btn('Encode', function () { r.textContent = encodeURIComponent(ta.value); }));
+    row.appendChild(btn('Decode', function () { try { r.textContent = decodeURIComponent(ta.value); } catch (e) { r.textContent = 'Invalid encoded input.'; } }));
+    box.appendChild(field('Text / URL', ta)); box.appendChild(row);
+  }
+  function tJson(box) {
+    var ta = area(8); ta.placeholder = 'Paste JSON here…'; var r = res(box);
+    var row = h('div');
+    row.appendChild(btn('Format', function () { try { r.textContent = JSON.stringify(JSON.parse(ta.value), null, 2); } catch (e) { r.textContent = 'Invalid JSON: ' + e.message; } }));
+    row.appendChild(btn('Minify', function () { try { r.textContent = JSON.stringify(JSON.parse(ta.value)); } catch (e) { r.textContent = 'Invalid JSON: ' + e.message; } }));
+    box.appendChild(field('JSON', ta)); box.appendChild(row);
+  }
+  function tHtmlMin(box) {
+    var ta = area(8); ta.placeholder = 'Paste HTML here…'; var r = res(box);
+    box.appendChild(field('HTML', ta));
+    box.appendChild(btn('Minify', function () {
+      r.textContent = ta.value.replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><').replace(/\s{2,}/g, ' ').trim();
+    }));
+  }
 
-/* ---------- other tools ---------- */
-T['qr-code-generator']=r=>{h(r,'<label>Text or URL<textarea id=i rows=3>https://example.com</textarea></label><div id=q class=qr aria-live=polite></div><button class=btn id=d>Download SVG</button>');
- let s='';const run=()=>{const t=$('#i',r).value.trim();if(!t){$('#q',r).textContent='Enter some text first.';s='';return}if(!window.qrcode){$('#q',r).textContent='QR library failed to load. Check your connection.';return}try{const q=qrcode(0,'M');q.addData(t);q.make();s=q.createSvgTag({scalable:true,margin:2});$('#q',r).innerHTML=s}catch(e){$('#q',r).textContent='That text is too long for a QR code.';s=''}};
- $('#i',r).oninput=run;$('#d',r).onclick=()=>s&&dl(new Blob([s],{type:'image/svg+xml'}),'qr-code.svg');run()};
-T['random-password-generator']=r=>{h(r,'<label>Length (6-64)<input id=l type=number min=6 max=64 value=16></label><div class=row><label><input type=checkbox id=u checked> A-Z</label><label><input type=checkbox id=w checked> a-z</label><label><input type=checkbox id=n checked> 0-9</label><label><input type=checkbox id=s checked> Symbols</label></div><input id=o readonly aria-label="Generated password"><button class=btn id=g>Generate</button><button class=btn id=cp>Copy</button>');
- const P={u:'ABCDEFGHIJKLMNOPQRSTUVWXYZ',w:'abcdefghijklmnopqrstuvwxyz',n:'0123456789',s:'!@#$%^&*()-_=+[]{};:,.?'};
- const g=()=>{let c='';for(const k in P)if($('#'+k,r).checked)c+=P[k];if(!c){$('#o',r).value='Select at least one option';return}const n=Math.min(64,Math.max(6,+$('#l',r).value||16));$('#o',r).value=[...crypto.getRandomValues(new Uint32Array(n))].map(v=>c[v%c.length]).join('')};
- $('#g',r).onclick=g;$('#cp',r).onclick=()=>cp(r,'#o');g()};
-T['random-number-generator']=r=>{CALC(r,[['a','Minimum',1],['b','Maximum',100],['c','How many (1-100)',1]],(a,b,c)=>{a=Math.ceil(a);b=Math.floor(b);if(a>b)return'Minimum must not exceed maximum.';c=Math.min(100,Math.max(1,c|0));return'<b>'+Array.from({length:c},()=>a+crypto.getRandomValues(new Uint32Array(1))[0]%(b-a+1)).join(', ')+'</b>'});
- r.insertAdjacentHTML('beforeend','<button class=btn id=g>Generate again</button>');$('#g',r).onclick=()=>r.dispatchEvent(new Event('input'))};
-T['unit-converter']=r=>{const U={Length:{m:1,km:1e3,cm:.01,mm:.001,mi:1609.344,yd:.9144,ft:.3048,in:.0254},Weight:{kg:1,g:.001,mg:1e-6,lb:.45359237,oz:.028349523},Volume:{L:1,mL:.001,gal:3.785411784,qt:.946352946,cup:.2365882365},Temperature:{C:1,F:1,K:1}};
- const op=t=>Object.keys(U[t]).map(k=>`<option>${k}`).join('');
- h(r,`<div class=row><label>Type <select id=t>${Object.keys(U).map(k=>`<option>${k}`).join('')}</select></label><label>Value <input id=v type=number value=1 step=any></label><label>From <select id=a>${op('Length')}</select></label><label>To <select id=b>${op('Length')}</select></label></div><div class=res id=o aria-live=polite></div>`);
- const run=()=>{const t=$('#t',r).value,a=$('#a',r).value,b=$('#b',r).value,v=num(r,'v');if(v!==v){$('#o',r).textContent='Enter a valid number.';return}let o;if(t=='Temperature'){const c=a=='C'?v:a=='F'?(v-32)*5/9:v-273.15;o=b=='C'?c:b=='F'?c*9/5+32:c+273.15}else o=v*U[t][a]/U[t][b];$('#o',r).innerHTML=`${f(v,6)} ${a} = <b>${f(o,6)}</b> ${b}`};
- $('#t',r).onchange=()=>{$('#a',r).innerHTML=$('#b',r).innerHTML=op($('#t',r).value);$('#b',r).selectedIndex=1;run()};
- $('#b',r).selectedIndex=1;r.oninput=run;run()};
-T['stopwatch-timer']=r=>{h(r,'<h2>Stopwatch</h2><div class=big id=sw>00:00:00.0</div><button class=btn id=s1>Start</button><button class=btn id=s2>Lap</button><button class=btn id=s3>Reset</button><ol id=lp></ol><h2>Countdown timer</h2><div class=row><label>Minutes<input id=tm type=number min=0 value=5 step=any></label><label>Seconds<input id=ts type=number min=0 max=59 value=0></label></div><div class=big id=td aria-live=polite>05:00</div><button class=btn id=t1>Start</button><button class=btn id=t3>Reset</button>');
- const p=n=>String(n).padStart(2,'0'),fm=(ms,d)=>{const s=ms/1e3|0;return p(s/3600|0)+':'+p(s/60%60|0)+':'+p(s%60)+(d?'.'+(ms/100%10|0):'')};
- let st=0,el=0,iv=0;const upd=()=>$('#sw',r).textContent=fm(el+(st?Date.now()-st:0),1);
- $('#s1',r).onclick=function(){if(st){el+=Date.now()-st;st=0;clearInterval(iv);this.textContent='Start'}else{st=Date.now();iv=setInterval(upd,100);this.textContent='Stop'}upd()};
- $('#s2',r).onclick=()=>st&&$('#lp',r).insertAdjacentHTML('afterbegin','<li>'+fm(el+Date.now()-st,1)+'</li>');
- $('#s3',r).onclick=()=>{clearInterval(iv);st=el=0;$('#s1',r).textContent='Start';$('#lp',r).innerHTML='';upd()};
- let end=0,iv2=0;const tv=()=>(num(r,'tm')||0)*6e4+(num(r,'ts')||0)*1e3;
- const tu=()=>{const l=end?Math.max(0,end-Date.now()):tv();$('#td',r).textContent=fm(l,0).replace(/^00:/,'');if(end&&!l){clearInterval(iv2);end=0;$('#t1',r).textContent='Start';document.title='⏰ Time is up!';try{const c=new AudioContext(),o=c.createOscillator();o.connect(c.destination);o.start();setTimeout(()=>o.stop(),800)}catch(x){}}};
- $('#t1',r).onclick=function(){if(end){clearInterval(iv2);end=0;this.textContent='Start';return}const t=tv();if(!t)return;end=Date.now()+t;iv2=setInterval(tu,200);this.textContent='Stop';tu()};
- $('#t3',r).onclick=()=>{clearInterval(iv2);end=0;$('#t1',r).textContent='Start';tu()};
- r.addEventListener('input',()=>{if(!end)tu()})};
+  /* ---------- calculators ---------- */
+  function tAge(box) {
+    var d = h('input', {}); d.type = 'date';
+    var r = res(box);
+    function upd() {
+      if (!d.value) { r.textContent = 'Pick your date of birth.'; return; }
+      var a = TV.age(new Date(d.value + 'T00:00:00'), new Date());
+      r.textContent = a ? ('You are ' + a.years + ' years, ' + a.months + ' months and ' + a.days + ' days old (' + a.totalDays.toLocaleString('en-US') + ' days in total).') : 'That date is in the future.';
+    }
+    d.addEventListener('input', upd);
+    box.appendChild(field('Date of birth', d)); upd();
+  }
+  function tBmi(box) {
+    var w = num({ placeholder: 'e.g. 70', min: 1 }), ht = num({ placeholder: 'e.g. 170', min: 1 });
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Weight (kg)', w)); row.appendChild(field('Height (cm)', ht));
+    var r = res(box);
+    function upd() {
+      var b = TV.bmi(parseFloat(w.value), parseFloat(ht.value));
+      r.innerHTML = '';
+      if (!b) { r.textContent = 'Enter your weight and height.'; return; }
+      r.appendChild(h('div', { 'class': 'big' }, 'BMI ' + b.value));
+      r.appendChild(h('p', null, 'Category: ' + b.category + ' (healthy range: 18.5 – 24.9)'));
+    }
+    w.addEventListener('input', upd); ht.addEventListener('input', upd);
+    box.appendChild(row); upd();
+  }
+  function tLoan(box) {
+    var a = num({ placeholder: 'e.g. 100000' }), rate = num({ placeholder: 'e.g. 5' }), yrs = num({ placeholder: 'e.g. 5' });
+    var row = h('div', { 'class': 'row' });
+    row.appendChild(field('Loan amount', a)); row.appendChild(field('Interest rate (% / year)', rate)); row.appendChild(field('Term (years)', yrs));
+    var r = res(box);
+    function upd() {
+      var L = TV.loan(parseFloat(a.value), parseFloat(rate.value), parseFloat(yrs.value));
+      r.textContent = L ? ('Monthly payment: ' + fmt(L.monthly) + ' · Total repayment: ' + fmt(L.total) + ' · Total interest: ' + fmt(L.interest)) : 'Enter the amount and term.';
+    }
+    [a, rate, yrs].forEach(function (i) { i.addEventListener('input', upd); });
+    box.appendChild(row); upd();
+  }
+  function tPct(box) {
+    var x1 = num({ placeholder: '%' }), y1 = num({ placeholder: 'of number' });
+    var x2 = num({ placeholder: 'number' }), y2 = num({ placeholder: 'of number' });
+    var a3 = num({ placeholder: 'from' }), b3 = num({ placeholder: 'to' });
+    var r = res(box);
+    function upd() {
+      var out = [];
+      if (x1.value && y1.value) out.push(x1.value + '% of ' + y1.value + ' = ' + fmt(TV.pctOf(parseFloat(x1.value), parseFloat(y1.value))));
+      var wp = TV.whatPct(parseFloat(x2.value), parseFloat(y2.value));
+      if (x2.value && y2.value && wp !== null) out.push(x2.value + ' is ' + fmt(wp) + '% of ' + y2.value);
+      var pc = TV.pctChange(parseFloat(a3.value), parseFloat(b3.value));
+      if (a3.value && b3.value && pc !== null) out.push('Change ' + a3.value + ' → ' + b3.value + ': ' + (pc >= 0 ? '+' : '') + fmt(pc) + '%');
+      r.textContent = out.length ? out.join('  ·  ') : 'Fill any row to calculate.';
+    }
+    [x1, y1, x2, y2, a3, b3].forEach(function (i) { i.addEventListener('input', upd); });
+    var r1 = h('div', { 'class': 'row' }); r1.appendChild(field('What is', x1)); r1.appendChild(field('% of', y1));
+    var r2 = h('div', { 'class': 'row' }); r2.appendChild(field('What % is', x2)); r2.appendChild(field('of', y2));
+    var r3 = h('div', { 'class': 'row' }); r3.appendChild(field('Percentage change from', a3)); r3.appendChild(field('to', b3));
+    box.appendChild(r1); box.appendChild(r2); box.appendChild(r3); upd();
+  }
+  function tDiscount(box) {
+    var p = num({ placeholder: 'e.g. 250' }), pc = num({ placeholder: 'e.g. 20' });
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Original price', p)); row.appendChild(field('Discount (%)', pc));
+    var r = res(box);
+    function upd() {
+      if (!p.value || !pc.value) { r.textContent = 'Enter the price and discount.'; return; }
+      var d = TV.discount(parseFloat(p.value), parseFloat(pc.value));
+      r.textContent = 'You save ' + fmt(d.off) + ' · Final price: ' + fmt(d.final);
+    }
+    p.addEventListener('input', upd); pc.addEventListener('input', upd);
+    box.appendChild(row); upd();
+  }
+  function tUnit(box) {
+    var cats = {
+      Length: { m: 1, km: 1000, cm: 0.01, mm: 0.001, mi: 1609.344, yd: 0.9144, ft: 0.3048, in: 0.0254 },
+      Weight: { kg: 1, g: 0.001, lb: 0.453592, oz: 0.0283495, t: 1000 },
+      Temperature: null
+    };
+    var cat = h('select'); Object.keys(cats).forEach(function (c) { cat.appendChild(h('option', { value: c }, c)); });
+    var from = h('select'), to = h('select'), val = num({ placeholder: 'Value' });
+    var r = res(box);
+    function fillUnits() {
+      from.innerHTML = ''; to.innerHTML = '';
+      var units = cats[cat.value] ? Object.keys(cats[cat.value]) : ['°C', '°F', 'K'];
+      units.forEach(function (u) { from.appendChild(h('option', { value: u }, u)); to.appendChild(h('option', { value: u }, u)); });
+      to.selectedIndex = 1;
+    }
+    function upd() {
+      var v = parseFloat(val.value);
+      if (isNaN(v)) { r.textContent = 'Enter a value.'; return; }
+      var out;
+      if (cat.value === 'Temperature') {
+        var c = from.value === '°C' ? v : from.value === '°F' ? (v - 32) * 5 / 9 : v - 273.15;
+        out = to.value === '°C' ? c : to.value === '°F' ? c * 9 / 5 + 32 : c + 273.15;
+      } else {
+        out = v * cats[cat.value][from.value] / cats[cat.value][to.value];
+      }
+      r.textContent = fmt(v) + ' ' + from.value + ' = ' + fmt(out) + ' ' + to.value;
+    }
+    cat.addEventListener('change', function () { fillUnits(); upd(); });
+    [from, to].forEach(function (s) { s.addEventListener('change', upd); });
+    val.addEventListener('input', upd);
+    var row = h('div', { 'class': 'row' });
+    row.appendChild(field('Category', cat)); row.appendChild(field('From', from)); row.appendChild(field('To', to)); row.appendChild(field('Value', val));
+    box.appendChild(row); fillUnits(); upd();
+  }
+  function tColor(box) {
+    var pick = h('input', {}); pick.type = 'color'; pick.value = '#cfa14f';
+    var hex = txt({ value: '#cfa14f' });
+    var r = res(box);
+    function upd(src) {
+      var v = (src === 'pick' ? pick.value : hex.value).trim();
+      if (!/^#?[0-9a-fA-F]{6}$/.test(v)) { r.textContent = 'Enter a 6-digit hex colour like #cfa14f.'; return; }
+      if (v.charAt(0) !== '#') v = '#' + v;
+      pick.value = v; hex.value = v;
+      var R = parseInt(v.slice(1, 3), 16), G = parseInt(v.slice(3, 5), 16), B = parseInt(v.slice(5, 7), 16);
+      var mx = Math.max(R, G, B) / 255, mn = Math.min(R, G, B) / 255, l = (mx + mn) / 2, d = mx - mn;
+      var s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+      var hue = 0;
+      if (d !== 0) {
+        if (mx === R / 255) hue = 60 * (((G - B) / 255 / d) % 6);
+        else if (mx === G / 255) hue = 60 * ((B - R) / 255 / d + 2);
+        else hue = 60 * ((R - G) / 255 / d + 4);
+      }
+      if (hue < 0) hue += 360;
+      r.textContent = 'HEX ' + v.toUpperCase() + ' · RGB rgb(' + R + ', ' + G + ', ' + B + ') · HSL hsl(' + Math.round(hue) + ', ' + Math.round(s * 100) + '%, ' + Math.round(l * 100) + '%)';
+    }
+    pick.addEventListener('input', function () { upd('pick'); });
+    hex.addEventListener('input', function () { upd('hex'); });
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Pick a colour', pick)); row.appendChild(field('Hex code', hex));
+    box.appendChild(row); upd('pick');
+  }
+  function tRandomNum(box) {
+    var mn = num({ value: 1 }), mx = num({ value: 100 }), ct = num({ value: 1, min: 1, max: 100 });
+    var row = h('div', { 'class': 'row' });
+    row.appendChild(field('Min', mn)); row.appendChild(field('Max', mx)); row.appendChild(field('How many', ct));
+    var r = res(box);
+    box.appendChild(row);
+    box.appendChild(btn('Generate', function () {
+      var a = parseInt(mn.value, 10), b = parseInt(mx.value, 10), c = Math.min(100, parseInt(ct.value, 10) || 1), out = [];
+      if (isNaN(a) || isNaN(b) || b < a) { r.textContent = 'Check the range.'; return; }
+      for (var i = 0; i < c; i++) out.push(Math.floor(Math.random() * (b - a + 1)) + a);
+      r.textContent = out.join(', ');
+    }));
+  }
+  function tPassword(box) {
+    var len = num({ value: 16, min: 4, max: 64 });
+    var r = res(box);
+    box.appendChild(field('Length', len));
+    box.appendChild(btn('Generate password', function () {
+      var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%^&*';
+      var out = '';
+      var buf = new Uint32Array(parseInt(len.value, 10) || 16);
+      crypto.getRandomValues(buf);
+      for (var i = 0; i < buf.length; i++) out += chars[buf[i] % chars.length];
+      r.textContent = out;
+    }));
+  }
 
-const R=$('#tool');if(R&&T[R.dataset.t])T[R.dataset.t](R);
+  /* ---------- image tools ---------- */
+  function imgFile(box, onImg, extra) {
+    var f = h('input', {}); f.type = 'file'; f.accept = 'image/*';
+    f.addEventListener('change', function () { if (f.files[0]) fileToImg(f.files[0], function (img, url) { onImg(img, url, f.files[0]); }); });
+    box.appendChild(field('Choose an image', f));
+    if (extra) extra();
+  }
+  function tImgPreview(box) {
+    var r = res(box);
+    imgFile(box, function (img, url, file) {
+      r.innerHTML = '';
+      var p = h('img', { src: url, alt: 'Preview' }); p.style.maxWidth = '100%'; p.style.borderRadius = '10px';
+      r.appendChild(p);
+      r.appendChild(h('p', null, file.name + ' · ' + img.naturalWidth + ' × ' + img.naturalHeight + ' px · ' + Math.round(file.size / 1024) + ' KB · ' + (file.type || 'image')));
+    });
+  }
+  function tImgConvert(box, type, label, bgWhite) {
+    var r = res(box); var cur = null;
+    imgFile(box, function (img, url) {
+      cur = img; r.innerHTML = '';
+      var p = h('img', { src: url, alt: 'Preview' }); p.style.maxWidth = '100%'; p.style.borderRadius = '10px'; r.appendChild(p);
+    });
+    box.appendChild(btn('Convert & download ' + label, function () {
+      if (!cur) { r.textContent = 'Choose an image first.'; return; }
+      var c = document.createElement('canvas'); c.width = cur.naturalWidth; c.height = cur.naturalHeight;
+      var cx = c.getContext('2d');
+      if (bgWhite) { cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, c.width, c.height); }
+      cx.drawImage(cur, 0, 0);
+      download(c.toDataURL(type, 0.92), 'converted.' + label.toLowerCase());
+    }));
+  }
+  function tImgResize(box) {
+    var w = num({ placeholder: 'Width px' }), keep = h('input', {}); keep.type = 'checkbox'; keep.checked = true;
+    var r = res(box); var cur = null;
+    imgFile(box, function (img, url) {
+      cur = img; if (!w.value) w.value = img.naturalWidth;
+      r.textContent = 'Original: ' + img.naturalWidth + ' × ' + img.naturalHeight + ' px';
+    });
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('New width (px)', w));
+    var kl = h('label', null, 'Keep aspect ratio '); kl.appendChild(keep); row.appendChild(kl);
+    box.appendChild(row);
+    box.appendChild(btn('Resize & download', function () {
+      if (!cur) { r.textContent = 'Choose an image first.'; return; }
+      var nw = parseInt(w.value, 10) || cur.naturalWidth;
+      var nh = keep.checked ? Math.round(cur.naturalHeight * nw / cur.naturalWidth) : cur.naturalHeight;
+      download(canvasOut(cur, nw, nh, 'image/png').toDataURL('image/png'), 'resized.png');
+    }));
+  }
+  function tImgCompress(box) {
+    var q = h('input', {}); q.type = 'range'; q.min = 10; q.max = 95; q.value = 70;
+    var r = res(box); var cur = null, orig = 0;
+    imgFile(box, function (img, url, file) {
+      cur = img; orig = file.size;
+      r.textContent = 'Original: ' + Math.round(orig / 1024) + ' KB · ' + img.naturalWidth + ' × ' + img.naturalHeight + ' px';
+    });
+    box.appendChild(field('Quality', q));
+    box.appendChild(btn('Compress & download JPG', function () {
+      if (!cur) { r.textContent = 'Choose an image first.'; return; }
+      var url = canvasOut(cur, cur.naturalWidth, cur.naturalHeight, 'image/jpeg').toDataURL('image/jpeg', parseInt(q.value, 10) / 100);
+      var approx = Math.round((url.length - 23) * 3 / 4 / 1024);
+      r.textContent = 'Compressed size ≈ ' + approx + ' KB (was ' + Math.round(orig / 1024) + ' KB)';
+      download(url, 'compressed.jpg');
+    }));
+  }
+  function tImgBg(box) {
+    var pick = h('input', {}); pick.type = 'color'; pick.value = '#ffffff';
+    var r = res(box); var cur = null;
+    imgFile(box, function (img, url) {
+      cur = img; r.innerHTML = '';
+      var p = h('img', { src: url, alt: 'Preview' }); p.style.maxWidth = '100%'; r.appendChild(p);
+    });
+    box.appendChild(field('New background colour', pick));
+    box.appendChild(btn('Apply & download PNG', function () {
+      if (!cur) { r.textContent = 'Choose an image first (works best with transparent PNGs).'; return; }
+      var c = document.createElement('canvas'); c.width = cur.naturalWidth; c.height = cur.naturalHeight;
+      var cx = c.getContext('2d'); cx.fillStyle = pick.value; cx.fillRect(0, 0, c.width, c.height); cx.drawImage(cur, 0, 0);
+      download(c.toDataURL('image/png'), 'new-background.png');
+    }));
+  }
+  function tImgCrop(box) {
+    var sel = h('select');
+    [['Original', 0], ['Square 1:1', 1], ['Portrait 4:5', 0.8], ['Landscape 16:9', 16 / 9], ['Story 9:16', 9 / 16]].forEach(function (o) {
+      sel.appendChild(h('option', { value: o[1] }, o[0]));
+    });
+    var r = res(box); var cur = null;
+    imgFile(box, function (img, url) {
+      cur = img; r.innerHTML = '';
+      var p = h('img', { src: url, alt: 'Preview' }); p.style.maxWidth = '100%'; r.appendChild(p);
+    });
+    box.appendChild(field('Crop shape (centre crop)', sel));
+    box.appendChild(btn('Crop & download', function () {
+      if (!cur) { r.textContent = 'Choose an image first.'; return; }
+      var ratio = parseFloat(sel.value);
+      var W = cur.naturalWidth, H = cur.naturalHeight, cw = W, ch = H;
+      if (ratio > 0) { if (W / H > ratio) cw = Math.round(H * ratio); else ch = Math.round(W / ratio); }
+      var c = document.createElement('canvas'); c.width = cw; c.height = ch;
+      c.getContext('2d').drawImage(cur, (W - cw) / 2, (H - ch) / 2, cw, ch, 0, 0, cw, ch);
+      download(c.toDataURL('image/png'), 'cropped.png');
+    }));
+  }
+  function tQr(box) {
+    var t = txt({ placeholder: 'Type text or a link…' });
+    var wrap = h('div', { 'class': 'qr' }); box.appendChild(field('Text or URL', t)); box.appendChild(wrap);
+    function gen() {
+      wrap.innerHTML = '';
+      if (!t.value) { wrap.textContent = 'Type something to make a QR code.'; return; }
+      if (typeof qrcode === 'undefined') { wrap.textContent = 'QR library could not load — check your connection and refresh.'; return; }
+      try {
+        var qr = qrcode(0, 'M'); qr.addData(t.value); qr.make();
+        wrap.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 8 });
+      } catch (e) { wrap.textContent = 'That text is too long for one QR code.'; }
+    }
+    t.addEventListener('input', gen); gen();
+  }
+  function tSciCalc(box) {
+    var disp = txt({ readonly: '' }); disp.style.fontSize = '1.3rem'; disp.style.textAlign = 'right';
+    box.appendChild(disp);
+    var keys = ['7', '8', '9', '÷', '(', ')', '4', '5', '6', '×', 'sin', 'cos', '1', '2', '3', '−', 'tan', '√', '0', '.', '%', '+', 'π', 'C', '⌫', '='];
+    var grid = h('div', { 'class': 'keys' }); grid.style.gridTemplateColumns = 'repeat(6,1fr)';
+    keys.forEach(function (k) {
+      var b = h('button', { type: 'button' }, k);
+      b.addEventListener('click', function () {
+        if (k === 'C') disp.value = '';
+        else if (k === '⌫') disp.value = disp.value.slice(0, -1);
+        else if (k === '=') {
+          try {
+            var e = disp.value.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-').replace(/π/g, 'Math.PI')
+              .replace(/√/g, 'Math.sqrt').replace(/sin/g, 'Math.sin').replace(/cos/g, 'Math.cos').replace(/tan/g, 'Math.tan');
+            if (!/^[0-9+\-*/().,%\sA-Za-z]*$/.test(e)) throw new Error('bad');
+            var v = Function('"use strict";return(' + e + ')')();
+            disp.value = (typeof v === 'number') ? String(Math.round(v * 1e12) / 1e12) : 'Error';
+          } catch (err) { disp.value = 'Error'; }
+        } else disp.value += k;
+      });
+      grid.appendChild(b);
+    });
+    box.appendChild(grid);
+  }
+  function tStopwatch(box) {
+    var disp = h('div', { 'class': 'big' }, '00:00.0');
+    var laps = res(box);
+    var t0 = 0, elapsed = 0, timer = null;
+    function show(ms) {
+      var m = Math.floor(ms / 60000), s = Math.floor(ms / 1000) % 60, ds = Math.floor(ms / 100) % 10;
+      disp.textContent = (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s + '.' + ds;
+    }
+    var row = h('div');
+    row.appendChild(btn('Start', function () {
+      if (timer) return; t0 = Date.now() - elapsed;
+      timer = setInterval(function () { elapsed = Date.now() - t0; show(elapsed); }, 50);
+    }));
+    row.appendChild(btn('Pause', function () { clearInterval(timer); timer = null; }));
+    row.appendChild(btn('Lap', function () { var p = h('p', null, 'Lap: ' + disp.textContent); laps.appendChild(p); }));
+    row.appendChild(btn('Reset', function () { clearInterval(timer); timer = null; elapsed = 0; show(0); laps.innerHTML = ''; }));
+    box.appendChild(h('h3', null, 'Stopwatch')); box.appendChild(disp); box.appendChild(row);
+    var mins = num({ placeholder: 'Minutes', min: 0 });
+    var tdisp = h('div', { 'class': 'big' }, '00:00');
+    var trem = 0, ttimer = null;
+    function tshow() { var m = Math.floor(trem / 60), s = trem % 60; tdisp.textContent = (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s; }
+    var trow = h('div');
+    trow.appendChild(btn('Start timer', function () {
+      if (ttimer) return;
+      if (trem <= 0) trem = (parseInt(mins.value, 10) || 0) * 60;
+      tshow();
+      ttimer = setInterval(function () {
+        trem--; tshow();
+        if (trem <= 0) {
+          clearInterval(ttimer); ttimer = null;
+          try { var ac = new (window.AudioContext || window.webkitAudioContext)(); var o = ac.createOscillator(); o.connect(ac.destination); o.start(); setTimeout(function () { o.stop(); }, 600); } catch (e) {}
+          tdisp.textContent = 'Done!';
+        }
+      }, 1000);
+    }));
+    trow.appendChild(btn('Pause timer', function () { clearInterval(ttimer); ttimer = null; }));
+    trow.appendChild(btn('Reset timer', function () { clearInterval(ttimer); ttimer = null; trem = 0; tshow(); }));
+    box.appendChild(h('h3', null, 'Countdown timer'));
+    box.appendChild(field('Minutes', mins)); box.appendChild(tdisp); box.appendChild(trow);
+  }
+
+  /* ---------- dispatch ---------- */
+  var BUILDERS = {
+    'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
+    'text-reverser': tReverse, 'remove-duplicate-lines': tDedupe, 'lorem-ipsum-generator': tLorem,
+    'base64-encoder-decoder': tBase64, 'url-encoder-decoder': tUrl, 'json-formatter': tJson,
+    'html-minifier': tHtmlMin, 'age-calculator': tAge, 'bmi-calculator': tBmi, 'loan-calculator': tLoan,
+    'percentage-calculator': tPct, 'discount-calculator': tDiscount, 'unit-converter': tUnit,
+    'color-code-converter': tColor, 'random-number-generator': tRandomNum, 'random-password-generator': tPassword,
+    'image-preview-tool': tImgPreview, 'image-resizer': tImgResize, 'image-compressor': tImgCompress,
+    'image-background-color-changer': tImgBg, 'image-cropper': tImgCrop,
+    'jpg-to-png-converter': function (b) { tImgConvert(b, 'image/png', 'PNG', false); },
+    'png-to-jpg-converter': function (b) { tImgConvert(b, 'image/jpeg', 'JPG', true); },
+    'image-to-webp-converter': function (b) { tImgConvert(b, 'image/webp', 'WEBP', false); },
+    'qr-code-generator': tQr, 'scientific-calculator': tSciCalc, 'stopwatch-timer': tStopwatch
+  };
+  function init() {
+    var box = document.getElementById('tool');
+    if (!box) return;
+    var fn = BUILDERS[box.getAttribute('data-t')];
+    if (fn) { box.innerHTML = ''; fn(box); }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
