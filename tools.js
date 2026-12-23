@@ -1687,6 +1687,93 @@
     out.textContent = 'Boosts brightness, contrast and colour and can upscale the size. It processes in real time — a 1-minute video takes about 1 minute. Colour and clarity improve; detail that was never recorded cannot be created.';
   }
 
+  function tStatusMaker(box) {
+    var out = res(box);
+    var W = 1080, H = 1920;
+    var file = h('input', { type: 'file', accept: 'image/*' });
+    var nameIn = h('input', { type: 'text', placeholder: 'Name — e.g. Priya' });
+    var subIn = h('input', { type: 'text', placeholder: 'Extra line — e.g. 25.12.2026 or Wishing you joy' });
+    var tplSel = h('select');
+    ['Birthday — Party (dark)', 'Birthday — Pastel (light)', 'Anniversary — Gold', 'Anniversary — Rose'].forEach(function(o){ tplSel.appendChild(h('option', null, o)); });
+    var zoom = h('input', { type: 'range', min: '100', max: '300', value: '100' });
+    var cv = h('canvas', { width: W, height: H, style: 'max-width:340px;width:100%;border-radius:14px;touch-action:none;cursor:grab' });
+    var img = null, offX = 0, offY = 0, drag = null;
+    var confetti = []; for (var i = 0; i < 90; i++) confetti.push({ x: (i*197) % W, y: (i*331) % H, r: 4 + (i % 5)*2, rot: (i*47) % 360, c: i % 5 });
+    function heart(ctx, x, y, s, col) {
+      ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.fillStyle = col; ctx.beginPath();
+      ctx.moveTo(0, 10); ctx.bezierCurveTo(-22, -8, -10, -26, 0, -12); ctx.bezierCurveTo(10, -26, 22, -8, 0, 10); ctx.fill(); ctx.restore();
+    }
+    function balloon(ctx, x, y, s, col) {
+      ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+      ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, 34); ctx.bezierCurveTo(-8, 52, 8, 66, 0, 84); ctx.stroke();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.ellipse(0, 0, 26, 34, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.beginPath(); ctx.ellipse(-9, -12, 7, 12, -0.4, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(-5, 36); ctx.lineTo(5, 36); ctx.lineTo(0, 44); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+    function draw() {
+      var ctx = cv.getContext('2d'), t = tplSel.selectedIndex;
+      var conf = [
+        { bg: ['#2b1055', '#7597de'], frame: '#ffd76a', title: 'Happy Birthday', tc: '#ffffff', pal: ['#ff5d8f', '#ffd166', '#6aebff', '#95ff8a', '#c39bff'] },
+        { bg: ['#ffeef6', '#ffd9e8'], frame: '#e2547a', title: 'Happy Birthday', tc: '#7a1f3d', pal: ['#ff8fab', '#e2547a', '#ffb3c9', '#c9184a', '#ffccd5'] },
+        { bg: ['#0c0a08', '#2a2118'], frame: '#d4af37', title: 'Happy Anniversary', tc: '#f5d97e', pal: ['#d4af37', '#f5d97e', '#b8860b', '#fff2c0', '#a67c00'] },
+        { bg: ['#3d0c1e', '#7a1f3d'], frame: '#ffb3c9', title: 'Happy Anniversary', tc: '#ffffff', pal: ['#ff8fab', '#ffb3c9', '#e2547a', '#fff0f3', '#c9184a'] }
+      ][t];
+      var g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, conf.bg[0]); g.addColorStop(1, conf.bg[1]);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      confetti.forEach(function(c){ ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.rot*Math.PI/180); ctx.fillStyle = conf.pal[c.c]; ctx.globalAlpha = 0.5; ctx.fillRect(-c.r, -c.r/2, c.r*2, c.r); ctx.restore(); });
+      ctx.globalAlpha = 1;
+      if (t === 0 || t === 1) { balloon(ctx, 120, 130, 1.5, conf.pal[0]); balloon(ctx, 950, 110, 1.3, conf.pal[1]); balloon(ctx, 880, 260, 1.0, conf.pal[3]); balloon(ctx, 190, 300, 0.9, conf.pal[2]); }
+      if (t >= 2) { heart(ctx, 130, 130, 2.2, conf.pal[0]); heart(ctx, 950, 120, 1.8, conf.pal[1]); heart(ctx, 880, 300, 1.2, conf.pal[0]); heart(ctx, 200, 290, 1.1, conf.pal[1]); }
+      ctx.textAlign = 'center';
+      ctx.fillStyle = conf.tc; ctx.font = '900 96px Georgia, serif';
+      ctx.fillText(conf.title, W/2, 210);
+      // photo frame
+      var fx = 90, fy = 330, fw = W - 180, fh = 1090;
+      ctx.save();
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(fx, fy, fw, fh, 36); else ctx.rect(fx, fy, fw, fh);
+      ctx.clip();
+      ctx.fillStyle = 'rgba(0,0,0,.18)'; ctx.fillRect(fx, fy, fw, fh);
+      if (img) {
+        var z = zoom.value/100, base = Math.max(fw/img.width, fh/img.height), dw = img.width*base*z, dh = img.height*base*z;
+        ctx.drawImage(img, fx + (fw-dw)/2 + offX, fy + (fh-dh)/2 + offY, dw, dh);
+      } else {
+        ctx.fillStyle = conf.tc; ctx.font = '700 44px Arial'; ctx.fillText('Your photo appears here', W/2, fy + fh/2);
+      }
+      ctx.restore();
+      ctx.strokeStyle = conf.frame; ctx.lineWidth = 10;
+      ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(fx, fy, fw, fh, 36); else ctx.rect(fx, fy, fw, fh); ctx.stroke();
+      ctx.strokeStyle = conf.frame; ctx.lineWidth = 4; ctx.strokeRect(28, 28, W-56, H-56);
+      var nm = nameIn.value.trim();
+      if (nm) { ctx.fillStyle = conf.tc; ctx.font = '900 84px Georgia, serif'; ctx.fillText(nm, W/2, 1560); }
+      var sb = subIn.value.trim();
+      if (sb) { ctx.fillStyle = conf.tc; ctx.font = 'italic 46px Georgia, serif'; ctx.fillText(sb, W/2, 1650); }
+      ctx.fillStyle = conf.tc; ctx.globalAlpha = 0.55; ctx.font = '32px Arial'; ctx.fillText('Made with Gearqo', W/2, 1835); ctx.globalAlpha = 1;
+    }
+    function pos(e) { var r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left)*W/r.width, y: (e.clientY - r.top)*H/r.height }; }
+    cv.addEventListener('pointerdown', function(e){ if (!img) return; var p = pos(e); drag = { x: p.x, y: p.y, ox: offX, oy: offY }; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointermove', function(e){ if (!drag) return; var p = pos(e); offX = drag.ox + (p.x - drag.x); offY = drag.oy + (p.y - drag.y); draw(); });
+    cv.addEventListener('pointerup', function(){ drag = null; });
+    file.addEventListener('change', function(){
+      var f = file.files[0]; if (!f) return;
+      img = new Image(); img.onload = function(){ offX = 0; offY = 0; draw(); URL.revokeObjectURL(img.src); }; img.src = URL.createObjectURL(f);
+    });
+    [nameIn, subIn, tplSel, zoom].forEach(function(el){ el.addEventListener('input', draw); });
+    box.appendChild(field('Your photo', file));
+    box.appendChild(field('Template', tplSel));
+    var row = h('div'); row.appendChild(field('Name on the design', nameIn)); row.appendChild(field('Extra line (date / wishes)', subIn)); box.appendChild(row);
+    box.appendChild(field('Photo zoom (drag the photo to move it)', zoom));
+    box.appendChild(cv);
+    box.appendChild(btn('Download status image', function(){
+      if (!img) { out.textContent = 'Add your photo first.'; return; }
+      draw();
+      var a = h('a', { href: cv.toDataURL('image/png'), download: 'status.png' }); a.click();
+      out.textContent = 'Downloaded — 1080\u00D71920, ready for WhatsApp status.';
+    }));
+    draw();
+    out.textContent = 'Your photo is never uploaded anywhere — the design is made inside your browser, on your device.';
+  }
+
   /* ---------- dispatch ---------- */
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
@@ -1710,7 +1797,7 @@
     'youtube-money-calculator': tYtMoney, 'hashtag-generator': tHashtags, 'video-file-size-calculator': tVideoSize, 'upload-time-calculator': tUploadTime, 'slow-motion-calculator': tSlowMo, 'film-storage-calculator': tFilmStorage, 'call-sheet-generator': tCallSheet, 'shot-list-generator': tShotList,
     'document-scanner': tScanner, 'notes': tNotes, 'code-snippets': tSnippets, 'document-redaction': tRedact,
     'vocal-remover': tVocalRemover, 'audio-trimmer': tAudioTrimmer, 'audio-speed-changer': tSpeedChanger, 'audio-enhancer': tAudioEnhancer, 'metronome': tMetronome,
-    'image-upscaler': tImageUpscaler, 'video-enhancer': tVideoEnhancer
+    'image-upscaler': tImageUpscaler, 'video-enhancer': tVideoEnhancer, 'status-photo-maker': tStatusMaker
   };
   function init() {
     var box = document.getElementById('tool');
