@@ -588,6 +588,100 @@
     }));
   }
 
+  var COUNTRIES = [["Afghanistan","Kabul","Afghani"],["Argentina","Buenos Aires","Peso"],["Australia","Canberra","Australian Dollar"],["Austria","Vienna","Euro"],["Bahrain","Manama","Bahraini Dinar"],["Bangladesh","Dhaka","Taka"],["Belgium","Brussels","Euro"],["Brazil","Brasilia","Real"],["Bulgaria","Sofia","Lev"],["Canada","Ottawa","Canadian Dollar"],["Chile","Santiago","Peso"],["China","Beijing","Yuan"],["Colombia","Bogota","Peso"],["Croatia","Zagreb","Euro"],["Czechia","Prague","Koruna"],["Denmark","Copenhagen","Danish Krone"],["Egypt","Cairo","Egyptian Pound"],["Ethiopia","Addis Ababa","Birr"],["Finland","Helsinki","Euro"],["France","Paris","Euro"],["Georgia","Tbilisi","Lari"],["Germany","Berlin","Euro"],["Ghana","Accra","Cedi"],["Greece","Athens","Euro"],["Hungary","Budapest","Forint"],["Iceland","Reykjavik","Icelandic Krona"],["India","New Delhi","Indian Rupee"],["Indonesia","Jakarta","Rupiah"],["Iran","Tehran","Rial"],["Iraq","Baghdad","Iraqi Dinar"],["Ireland","Dublin","Euro"],["Israel","Jerusalem","Shekel"],["Italy","Rome","Euro"],["Japan","Tokyo","Yen"],["Jordan","Amman","Jordanian Dinar"],["Kazakhstan","Astana","Tenge"],["Kenya","Nairobi","Kenyan Shilling"],["Kuwait","Kuwait City","Kuwaiti Dinar"],["Lebanon","Beirut","Lebanese Pound"],["Malaysia","Kuala Lumpur","Ringgit"],["Maldives","Male","Rufiyaa"],["Mexico","Mexico City","Mexican Peso"],["Morocco","Rabat","Dirham"],["Myanmar","Naypyidaw","Kyat"],["Nepal","Kathmandu","Nepalese Rupee"],["Netherlands","Amsterdam","Euro"],["New Zealand","Wellington","New Zealand Dollar"],["Nigeria","Abuja","Naira"],["Norway","Oslo","Norwegian Krone"],["Oman","Muscat","Omani Rial"],["Pakistan","Islamabad","Pakistani Rupee"],["Palestine","Ramallah","Shekel"],["Peru","Lima","Sol"],["Philippines","Manila","Philippine Peso"],["Poland","Warsaw","Zloty"],["Portugal","Lisbon","Euro"],["Qatar","Doha","Qatari Riyal"],["Romania","Bucharest","Leu"],["Russia","Moscow","Ruble"],["Saudi Arabia","Riyadh","Saudi Riyal"],["Singapore","Singapore","Singapore Dollar"],["South Africa","Pretoria","Rand"],["South Korea","Seoul","Won"],["Spain","Madrid","Euro"],["Sri Lanka","Sri Jayawardenepura Kotte","Sri Lankan Rupee"],["Sudan","Khartoum","Sudanese Pound"],["Sweden","Stockholm","Swedish Krona"],["Switzerland","Bern","Swiss Franc"],["Syria","Damascus","Syrian Pound"],["Taiwan","Taipei","Taiwan Dollar"],["Tanzania","Dodoma","Tanzanian Shilling"],["Thailand","Bangkok","Baht"],["Turkey","Ankara","Turkish Lira"],["Uganda","Kampala","Ugandan Shilling"],["Ukraine","Kyiv","Hryvnia"],["United Arab Emirates","Abu Dhabi","UAE Dirham"],["United Kingdom","London","Pound Sterling"],["United States","Washington, D.C.","US Dollar"],["Uzbekistan","Tashkent","Som"],["Vietnam","Hanoi","Dong"],["Yemen","Sanaa","Yemeni Rial"],["Zimbabwe","Harare","Zimbabwe Dollar"],["Algeria","Algiers","Algerian Dinar"],["Angola","Luanda","Kwanza"],["Azerbaijan","Baku","Manat"],["Belarus","Minsk","Belarusian Ruble"],["Bhutan","Thimphu","Ngultrum"],["Bolivia","Sucre","Boliviano"],["Cambodia","Phnom Penh","Riel"],["Cameroon","Yaounde","Central African Franc"],["Cuba","Havana","Cuban Peso"],["Cyprus","Nicosia","Euro"],["Ecuador","Quito","US Dollar"],["Estonia","Tallinn","Euro"],["Fiji","Suva","Fijian Dollar"],["Guatemala","Guatemala City","Quetzal"],["Honduras","Tegucigalpa","Lempira"],["Jamaica","Kingston","Jamaican Dollar"],["Kyrgyzstan","Bishkek","Som"],["Laos","Vientiane","Kip"],["Latvia","Riga","Euro"],["Libya","Tripoli","Libyan Dinar"],["Lithuania","Vilnius","Euro"],["Madagascar","Antananarivo","Ariary"],["Mali","Bamako","West African Franc"],["Mauritius","Port Louis","Mauritian Rupee"],["Mongolia","Ulaanbaatar","Tugrik"],["Mozambique","Maputo","Metical"],["Namibia","Windhoek","Namibian Dollar"],["Nicaragua","Managua","Cordoba"],["Panama","Panama City","Balboa"],["Paraguay","Asuncion","Guarani"],["Rwanda","Kigali","Rwandan Franc"],["Senegal","Dakar","West African Franc"],["Serbia","Belgrade","Serbian Dinar"],["Slovakia","Bratislava","Euro"],["Slovenia","Ljubljana","Euro"],["Somalia","Mogadishu","Somali Shilling"],["Tajikistan","Dushanbe","Somoni"],["Tunisia","Tunis","Tunisian Dinar"],["Turkmenistan","Ashgabat","Turkmen Manat"],["Uruguay","Montevideo","Uruguayan Peso"],["Venezuela","Caracas","Bolivar"],["Zambia","Lusaka","Kwacha"]];
+  function tCalendar(box) {
+    var out = res(box);
+    var now = new Date(); var cur = new Date(now.getFullYear(), now.getMonth(), 1);
+    var title = h('div', { 'class': 'big' }, '');
+    var grid = h('div', { style: 'display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center' });
+    function render() {
+      var y = cur.getFullYear(), m = cur.getMonth();
+      var names = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+      title.textContent = names[m] + ' ' + y;
+      grid.innerHTML = '';
+      ['Su','Mo','Tu','We','Th','Fr','Sa'].forEach(function (d) { grid.appendChild(h('div', { style: 'font-weight:700;color:var(--gold,#cfa14f);padding:4px 0' }, d)); });
+      var first = new Date(y, m, 1).getDay(), days = new Date(y, m + 1, 0).getDate();
+      for (var i = 0; i < first; i++) grid.appendChild(h('div', null, ''));
+      for (var d = 1; d <= days; d++) {
+        var isToday = (d === now.getDate() && m === now.getMonth() && y === now.getFullYear());
+        grid.appendChild(h('div', { style: 'padding:7px 0;border-radius:8px;' + (isToday ? 'background:linear-gradient(180deg,#f7e7bb,#cfa14f);color:#171106;font-weight:800' : 'background:rgba(255,255,255,.05)') }, String(d)));
+      }
+    }
+    var row = h('div');
+    row.appendChild(btn('‹ Prev', function () { cur.setMonth(cur.getMonth() - 1); render(); }));
+    row.appendChild(btn('Today', function () { cur = new Date(now.getFullYear(), now.getMonth(), 1); render(); }));
+    row.appendChild(btn('Next ›', function () { cur.setMonth(cur.getMonth() + 1); render(); }));
+    box.appendChild(title); box.appendChild(grid); box.appendChild(row);
+    out.textContent = 'Today is highlighted in gold.';
+    render();
+  }
+  function tTranslator(box) {
+    var out = res(box);
+    var src = h('textarea', { rows: '4', maxlength: '500', placeholder: 'Type or paste text (up to 500 characters)…' });
+    var langs = [['en','English'],['ta','Tamil'],['hi','Hindi'],['ml','Malayalam'],['te','Telugu'],['kn','Kannada'],['ar','Arabic'],['ur','Urdu'],['bn','Bengali'],['fr','French'],['es','Spanish'],['de','German'],['it','Italian'],['tr','Turkish'],['ru','Russian'],['zh-CN','Chinese'],['ja','Japanese'],['ko','Korean'],['id','Indonesian'],['si','Sinhala']];
+    function sel(def) { var s = h('select'); langs.forEach(function (L) { s.appendChild(h('option', { value: L[0] }, L[1])); }); s.value = def; return s; }
+    var from = sel('en'), to = sel('ta');
+    box.appendChild(field('Your text', src));
+    var row = h('div'); row.appendChild(field('From', from)); row.appendChild(field('To', to)); box.appendChild(row);
+    box.appendChild(btn('Swap languages', function () { var v = from.value; from.value = to.value; to.value = v; }));
+    box.appendChild(btn('Translate', function () {
+      var q = src.value.trim();
+      if (!q) { out.textContent = 'Please type some text first.'; return; }
+      out.textContent = 'Translating…';
+      fetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(q) + '&langpair=' + encodeURIComponent(from.value) + '|' + encodeURIComponent(to.value))
+        .then(function (r) { return r.json(); })
+        .then(function (j) { var t = j && j.responseData && j.responseData.translatedText; out.textContent = t || 'No translation returned — please try again.'; })
+        .catch(function () { out.textContent = 'Translation service did not respond — please check your connection and try again.'; });
+    }));
+    var note = h('p', null, 'Free translation by MyMemory. For important documents, always double-check the result.');
+    box.appendChild(note);
+  }
+  function tCurrency(box) {
+    var out = res(box);
+    var amt = num({ placeholder: 'Amount', step: 'any', value: '100' });
+    var curs = ['USD','AED','INR','EUR','GBP','SAR','QAR','KWD','OMR','BHD','PKR','BDT','LKR','NPR','PHP','IDR','MYR','SGD','AUD','CAD','JPY','CNY','TRY','EGP','ZAR','NGN','KES','THB','VND','KRW'];
+    function sel(def) { var s = h('select'); curs.forEach(function (c) { s.appendChild(h('option', { value: c }, c)); }); s.value = def; return s; }
+    var from = sel('USD'), to = sel('INR');
+    box.appendChild(field('Amount', amt));
+    var row = h('div'); row.appendChild(field('From', from)); row.appendChild(field('To', to)); box.appendChild(row);
+    box.appendChild(btn('Convert', function () {
+      var a = parseFloat(amt.value);
+      if (!(a > 0)) { out.textContent = 'Please enter an amount.'; return; }
+      out.textContent = 'Fetching the latest rate…';
+      function use(rates, date) {
+        var r = rates[to.value];
+        if (!r) { out.textContent = 'Rate not available for ' + to.value + '.'; return; }
+        out.textContent = a.toLocaleString() + ' ' + from.value + ' = ' + (a * r).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' ' + to.value + '  ·  1 ' + from.value + ' = ' + r + ' ' + to.value + (date ? '  ·  rates: ' + date : '');
+      }
+      fetch('https://open.er-api.com/v6/latest/' + from.value).then(function (r) { return r.json(); }).then(function (j) {
+        if (j && j.conversion_rates) use(j.conversion_rates, j.time_last_update_utc ? j.time_last_update_utc.slice(0, 16) : '');
+        else throw new Error('bad');
+      }).catch(function () {
+        fetch('https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/' + from.value.toLowerCase() + '.json').then(function (r) { return r.json(); }).then(function (j) {
+          var base = j[from.value.toLowerCase()] || {}; var rates = {}; curs.forEach(function (c) { if (base[c.toLowerCase()]) rates[c] = base[c.toLowerCase()]; });
+          use(rates, j.date || '');
+        }).catch(function () { out.textContent = 'Rates could not be loaded — please check your connection and try again.'; });
+      });
+    }));
+  }
+  function tCapital(box) {
+    var out = res(box);
+    var q = h('input', { type: 'text', placeholder: 'Type a country name… e.g. Japan' });
+    q.addEventListener('input', function () {
+      var v = q.value.trim().toLowerCase();
+      if (!v) { out.textContent = 'Type a country name to see its capital.'; return; }
+      var hits = COUNTRIES.filter(function (c) { return c[0].toLowerCase().indexOf(v) > -1; }).slice(0, 6);
+      if (!hits.length) { out.textContent = 'No country found with that name.'; return; }
+      out.innerHTML = '';
+      hits.forEach(function (c) {
+        var p = h('p'); p.appendChild(h('b', null, c[0] + ' — capital: ')); p.appendChild(document.createTextNode(c[1] + ' · currency: ' + c[2]));
+        out.appendChild(p);
+      });
+    });
+    box.appendChild(field('Country', q));
+    out.textContent = 'Type a country name to see its capital.';
+  }
+
   /* ---------- dispatch ---------- */
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
@@ -602,7 +696,8 @@
     'png-to-jpg-converter': function (b) { tImgConvert(b, 'image/jpeg', 'JPG', true); },
     'image-to-webp-converter': function (b) { tImgConvert(b, 'image/webp', 'WEBP', false); },
     'qr-code-generator': tQr, 'scientific-calculator': tSciCalc, 'stopwatch-timer': tStopwatch,
-    'image-to-pdf': tImgToPdf, 'pdf-to-image': tPdfToImg
+    'image-to-pdf': tImgToPdf, 'pdf-to-image': tPdfToImg,
+    'calendar': tCalendar, 'translator': tTranslator, 'currency-converter': tCurrency, 'country-capital-finder': tCapital
   };
   function init() {
     var box = document.getElementById('tool');
