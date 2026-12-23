@@ -682,6 +682,122 @@
     out.textContent = 'Type a country name to see its capital.';
   }
 
+  function lines(out, arr) { out.innerHTML=''; arr.forEach(function(t){ out.appendChild(h('p',null,t)); }); }
+  function tConcreteMix(box) {
+    var out = res(box);
+    var vol = num({ placeholder: 'Wet volume', step: 'any', value: '1' });
+    var grade = h('select');
+    [['M10 (1 : 3 : 6)',1,3,6],['M15 (1 : 2 : 4)',1,2,4],['M20 (1 : 1.5 : 3)',1,1.5,3],['M25 (1 : 1 : 2)',1,1,2]].forEach(function(g){ grade.appendChild(h('option',{value:g[1]+':'+g[2]+':'+g[3]},g[0])); });
+    grade.value='1:1.5:3';
+    box.appendChild(field('Wet volume of concrete (m\u00B3)', vol));
+    box.appendChild(field('Concrete grade', grade));
+    box.appendChild(btn('Calculate materials', function(){
+      var v=parseFloat(vol.value); if(!(v>0)){ out.textContent='Please enter the volume.'; return; }
+      var p=grade.value.split(':').map(Number), sum=p[0]+p[1]+p[2], dry=v*1.54;
+      var cemM3=dry*p[0]/sum, cemKg=cemM3*1440, bags=cemKg/50;
+      var sand=dry*p[1]/sum, agg=dry*p[2]/sum, water=cemKg*0.5;
+      lines(out,['Dry volume: '+dry.toFixed(2)+' m\u00B3','Cement: '+bags.toFixed(1)+' bags ('+Math.ceil(bags)+' bags rounded up) \u00B7 '+cemKg.toFixed(0)+' kg','Sand: '+sand.toFixed(2)+' m\u00B3 ('+(sand*35.3147).toFixed(1)+' ft\u00B3)','Aggregate: '+agg.toFixed(2)+' m\u00B3 ('+(agg*35.3147).toFixed(1)+' ft\u00B3)','Water: about '+water.toFixed(0)+' litres (at water-cement ratio 0.5)','Note: quantities are estimates for nominal mixes — always confirm with your engineer.']);
+    }));
+  }
+  function tBrick(box) {
+    var out = res(box);
+    var L=num({placeholder:'Wall length',step:'any',value:'10'}), H=num({placeholder:'Wall height',step:'any',value:'10'});
+    var th=h('select'); [['4.5 inch (single brick)',4.5],['9 inch (double brick)',9]].forEach(function(o){ th.appendChild(h('option',{value:o[1]},o[0])); });
+    var bs=h('select'); [['Standard 9 \u00D7 4.5 \u00D7 3 in',9,4.5,3],['Modular 7.6 \u00D7 3.6 \u00D7 2.4 in',7.6,3.6,2.4]].forEach(function(o){ bs.appendChild(h('option',{value:o[1]+','+o[2]+','+o[3]},o[0])); });
+    box.appendChild(field('Wall length (ft)',L)); box.appendChild(field('Wall height (ft)',H)); box.appendChild(field('Wall thickness',th)); box.appendChild(field('Brick size',bs));
+    box.appendChild(btn('Calculate bricks', function(){
+      var l=parseFloat(L.value),ht=parseFloat(H.value); if(!(l>0&&ht>0)){ out.textContent='Please enter wall length and height.'; return; }
+      var wallVol=l*ht*(parseFloat(th.value)/12), d=bs.value.split(',').map(Number), m=0.4;
+      var perB=( (d[0]+m)*(d[1]+m)*(d[2]+m) )/1728, bricks=Math.ceil(wallVol/perB);
+      var mortar=wallVol-(bricks*(d[0]*d[1]*d[2]/1728));
+      lines(out,['Bricks needed: about '+bricks.toLocaleString(),'Mortar (wet): about '+mortar.toFixed(2)+' ft\u00B3','Tip: order 5–10% extra bricks for breakage and cuts.']);
+    }));
+  }
+  function tConcreteVol(box) {
+    var out = res(box);
+    var L=num({placeholder:'Length',step:'any',value:'10'}), W=num({placeholder:'Width',step:'any',value:'10'}), T=num({placeholder:'Thickness / height',step:'any',value:'0.5'});
+    var grade=h('select'); [['M15',6.34],['M20',8.06],['M25',11.09]].forEach(function(g){ grade.appendChild(h('option',{value:g[1]},g[0])); });
+    box.appendChild(field('Length (ft)',L)); box.appendChild(field('Width (ft)',W)); box.appendChild(field('Thickness / height (ft)',T)); box.appendChild(field('Grade (for cement bags)',grade));
+    box.appendChild(btn('Calculate volume', function(){
+      var l=parseFloat(L.value),w=parseFloat(W.value),t=parseFloat(T.value); if(!(l>0&&w>0&&t>0)){ out.textContent='Please fill all three sizes.'; return; }
+      var ft3=l*w*t, m3=ft3/35.3147, bags=m3*parseFloat(grade.value);
+      lines(out,['Concrete volume: '+ft3.toFixed(2)+' ft\u00B3 = '+m3.toFixed(3)+' m\u00B3','Cement needed: about '+bags.toFixed(1)+' bags ('+Math.ceil(bags)+' rounded up)','Works for slabs, beams, columns and footings (rectangular shapes).']);
+    }));
+  }
+  function tSteelWeight(box) {
+    var out = res(box);
+    var dia=h('select'); [6,8,10,12,16,20,25,32].forEach(function(d){ dia.appendChild(h('option',{value:d},d+' mm')); }); dia.value='12';
+    var len=num({placeholder:'Length of one bar',step:'any',value:'12'}), qty=num({placeholder:'Number of bars',step:'1',value:'1'});
+    box.appendChild(field('Bar diameter',dia)); box.appendChild(field('Length of one bar (m)',len)); box.appendChild(field('Number of bars',qty));
+    box.appendChild(btn('Calculate weight', function(){
+      var d=parseFloat(dia.value), l=parseFloat(len.value), q=parseFloat(qty.value)||1; if(!(l>0)){ out.textContent='Please enter the bar length.'; return; }
+      var per=(d*d)/162, total=per*l*q;
+      lines(out,['Weight per metre: '+per.toFixed(3)+' kg/m','One bar ('+l+' m): '+(per*l).toFixed(2)+' kg','Total for '+q+' bar(s): '+total.toFixed(2)+' kg']);
+    }));
+  }
+  function tTiles(box) {
+    var out = res(box);
+    var L=num({placeholder:'Room length',step:'any',value:'12'}), W=num({placeholder:'Room width',step:'any',value:'10'});
+    var ts=h('select'); [['12 \u00D7 12 inch',1],['18 \u00D7 18 inch',2.25],['24 \u00D7 24 inch',4],['24 \u00D7 12 inch',2]].forEach(function(o){ ts.appendChild(h('option',{value:o[1]},o[0])); });
+    box.appendChild(field('Room length (ft)',L)); box.appendChild(field('Room width (ft)',W)); box.appendChild(field('Tile size',ts));
+    box.appendChild(btn('Calculate tiles', function(){
+      var l=parseFloat(L.value),w=parseFloat(W.value); if(!(l>0&&w>0)){ out.textContent='Please enter room length and width.'; return; }
+      var area=l*w, per=parseFloat(ts.value), n=Math.ceil(area/per), nw=Math.ceil(area*1.05/per);
+      lines(out,['Floor area: '+area.toFixed(1)+' ft\u00B2','Tiles needed: '+n,'With 5% wastage: '+nw+' tiles — buy this many.']);
+    }));
+  }
+  function tOhmsLaw(box) {
+    var out = res(box);
+    var V=num({placeholder:'Voltage (V)',step:'any'}), I=num({placeholder:'Current (A)',step:'any'}), R=num({placeholder:'Resistance (\u03A9)',step:'any'}), P=num({placeholder:'Power (W)',step:'any'});
+    box.appendChild(field('Voltage V (volts)',V)); box.appendChild(field('Current I (amps)',I)); box.appendChild(field('Resistance R (ohms)',R)); box.appendChild(field('Power P (watts)',P));
+    box.appendChild(btn('Calculate', function(){
+      var v=parseFloat(V.value),i=parseFloat(I.value),r=parseFloat(R.value),p=parseFloat(P.value);
+      if(!isNaN(v)&&!isNaN(i)){ r=v/i; p=v*i; }
+      else if(!isNaN(v)&&!isNaN(r)){ i=v/r; p=v*i; }
+      else if(!isNaN(v)&&!isNaN(p)){ i=p/v; r=v/i; }
+      else if(!isNaN(i)&&!isNaN(r)){ v=i*r; p=v*i; }
+      else if(!isNaN(i)&&!isNaN(p)){ v=p/i; r=v/i; }
+      else if(!isNaN(r)&&!isNaN(p)){ v=Math.sqrt(p*r); i=p/v; }
+      else { out.textContent='Fill in any TWO values, then tap Calculate.'; return; }
+      lines(out,['Voltage: '+v.toFixed(2)+' V','Current: '+i.toFixed(2)+' A','Resistance: '+r.toFixed(2)+' \u03A9','Power: '+p.toFixed(2)+' W']);
+    }));
+    out.textContent='Fill in any two values — the other two are calculated.';
+  }
+  function tVoltageDrop(box) {
+    var out = res(box);
+    var I=num({placeholder:'Current',step:'any',value:'20'}), L=num({placeholder:'Cable length (one way)',step:'any',value:'30'});
+    var sz=h('select'); [1.5,2.5,4,6,10,16,25,35].forEach(function(s){ sz.appendChild(h('option',{value:s},s+' mm\u00B2 copper')); });
+    var ph=h('select'); [['Single phase (230 V)',1,230],['Three phase (415 V)',1.732,415]].forEach(function(o){ ph.appendChild(h('option',{value:o[1]+','+o[2]},o[0])); });
+    box.appendChild(field('Load current (A)',I)); box.appendChild(field('Cable length, one way (m)',L)); box.appendChild(field('Cable size',sz)); box.appendChild(field('Supply',ph));
+    box.appendChild(btn('Calculate drop', function(){
+      var i=parseFloat(I.value),l=parseFloat(L.value); if(!(i>0&&l>0)){ out.textContent='Please enter current and length.'; return; }
+      var a=parseFloat(sz.value), pv=ph.value.split(',').map(Number), rho=0.0175;
+      var drop=(pv[0]===1?2:Math.sqrt(3))*i*l*rho/a, pct=drop/pv[1]*100;
+      lines(out,['Voltage drop: '+drop.toFixed(2)+' V ('+pct.toFixed(2)+'%)','Guide: keep the drop under 3% for lighting and 5% for other loads — if it is higher, use a thicker cable.']);
+    }));
+  }
+  function tPowerConvert(box) {
+    var out = res(box);
+    var kw=num({placeholder:'Power in kW',step:'any',value:'10'}), pf=num({placeholder:'Power factor',step:'any',value:'0.8'});
+    box.appendChild(field('Power (kW)',kw)); box.appendChild(field('Power factor (0.1 – 1)',pf));
+    box.appendChild(btn('Convert', function(){
+      var k=parseFloat(kw.value), f=parseFloat(pf.value); if(!(k>0&&f>0&&f<=1)){ out.textContent='Enter kW and a power factor between 0.1 and 1.'; return; }
+      var kva=k/f, hp=k*1.341, a1=k*1000/(230*f), a3=k*1000/(Math.sqrt(3)*415*f);
+      lines(out,['kVA: '+kva.toFixed(2),'Horsepower: '+hp.toFixed(2)+' HP','Current at 230 V single phase: '+a1.toFixed(1)+' A','Current at 415 V three phase: '+a3.toFixed(1)+' A']);
+    }));
+  }
+  function tTorque(box) {
+    var out = res(box);
+    var val=num({placeholder:'Value',step:'any',value:'100'});
+    var un=h('select'); [['Newton metre (Nm)',1],['Pound-foot (lb-ft)',1.3558],['Kilogram metre (kg-m)',9.8067],['Inch-pound (in-lb)',0.113]].forEach(function(o){ un.appendChild(h('option',{value:o[1]},o[0])); });
+    box.appendChild(field('Value',val)); box.appendChild(field('From unit',un));
+    box.appendChild(btn('Convert', function(){
+      var v=parseFloat(val.value); if(isNaN(v)){ out.textContent='Please enter a value.'; return; }
+      var nm=v*parseFloat(un.value);
+      lines(out,['Newton metres: '+nm.toFixed(2)+' Nm','Pound-feet: '+(nm/1.3558).toFixed(2)+' lb-ft','Kilogram metres: '+(nm/9.8067).toFixed(3)+' kg-m','Inch-pounds: '+(nm/0.113).toFixed(1)+' in-lb']);
+    }));
+  }
+
   /* ---------- dispatch ---------- */
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
@@ -697,7 +813,8 @@
     'image-to-webp-converter': function (b) { tImgConvert(b, 'image/webp', 'WEBP', false); },
     'qr-code-generator': tQr, 'scientific-calculator': tSciCalc, 'stopwatch-timer': tStopwatch,
     'image-to-pdf': tImgToPdf, 'pdf-to-image': tPdfToImg,
-    'calendar': tCalendar, 'translator': tTranslator, 'currency-converter': tCurrency, 'country-capital-finder': tCapital
+    'calendar': tCalendar, 'translator': tTranslator, 'currency-converter': tCurrency, 'country-capital-finder': tCapital,
+    'concrete-mix-calculator': tConcreteMix, 'brick-calculator': tBrick, 'concrete-volume-calculator': tConcreteVol, 'steel-weight-calculator': tSteelWeight, 'tile-calculator': tTiles, 'ohms-law-calculator': tOhmsLaw, 'voltage-drop-calculator': tVoltageDrop, 'power-converter': tPowerConvert, 'torque-converter': tTorque
   };
   function init() {
     var box = document.getElementById('tool');
