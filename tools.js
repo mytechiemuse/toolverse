@@ -521,7 +521,11 @@
     var box = document.getElementById('tool');
     if (!box) return;
     var fn = BUILDERS[box.getAttribute('data-t')];
-    if (fn) { box.innerHTML = ''; fn(box); }
+    if (fn) {
+      box.innerHTML = ''; fn(box);
+      /* results always sit BELOW the inputs (owner's rule) */
+      box.querySelectorAll('.res').forEach(function (r) { box.appendChild(r); });
+    }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
