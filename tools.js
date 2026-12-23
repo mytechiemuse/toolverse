@@ -798,6 +798,139 @@
     }));
   }
 
+  function copyText(t, out, msg) {
+    function done(){ if(out) out.textContent = msg || ('Copied: ' + t); }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, done); else done();
+  }
+  function hexToRgb(hx) { hx = hx.replace('#',''); return [parseInt(hx.substr(0,2),16), parseInt(hx.substr(2,2),16), parseInt(hx.substr(4,2),16)]; }
+  function rgbToHex(r,g,b) { function p(x){ x=Math.max(0,Math.min(255,Math.round(x))); return ('0'+x.toString(16)).slice(-2); } return '#'+p(r)+p(g)+p(b); }
+  function hslToHex(h,s,l) { s/=100; l/=100; var k=function(n){ return (n+h/30)%12; }; var a=s*Math.min(l,1-l); var f=function(n){ return l-a*Math.max(-1,Math.min(k(n)-3,Math.min(9-k(n),1))); }; return rgbToHex(f(0)*255,f(8)*255,f(4)*255); }
+  function tPalette(box) {
+    var out = res(box);
+    var scheme = h('select'); ['Analogous','Complementary','Monochrome','Pastel','Vibrant'].forEach(function(s){ scheme.appendChild(h('option',null,s)); });
+    var strip = h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' });
+    function gen() {
+      var base = Math.floor(Math.random()*360), mode = scheme.value, cols = [];
+      if (mode==='Analogous') { for (var i=0;i<5;i++) cols.push(hslToHex((base+i*24)%360, 65, 55)); }
+      else if (mode==='Complementary') { cols=[hslToHex(base,65,55), hslToHex(base,65,70), hslToHex(base,65,40), hslToHex((base+180)%360,65,55), hslToHex((base+180)%360,65,70)]; }
+      else if (mode==='Monochrome') { for (var j=0;j<5;j++) cols.push(hslToHex(base, 55, 25+j*14)); }
+      else if (mode==='Pastel') { for (var k2=0;k2<5;k2++) cols.push(hslToHex((base+k2*42)%360, 60, 80)); }
+      else { for (var m=0;m<5;m++) cols.push(hslToHex((base+m*72)%360, 80, 55)); }
+      strip.innerHTML='';
+      cols.forEach(function(c){ var d=h('div',{style:'flex:1;min-width:90px;height:96px;border-radius:12px;background:'+c+';color:#fff;display:flex;align-items:flex-end;justify-content:center;padding:6px;font-weight:700;font-size:12.5px;cursor:pointer;text-shadow:0 1px 3px rgba(0,0,0,.6)'}, c.toUpperCase()); d.title='Tap to copy'; d.addEventListener('click', function(){ copyText(c.toUpperCase(), out); }); strip.appendChild(d); });
+      out.textContent='Tap any colour to copy its HEX code.';
+    }
+    box.appendChild(field('Palette style', scheme)); box.appendChild(strip);
+    box.appendChild(btn('Generate palette', gen)); gen();
+  }
+  function tGradient(box) {
+    var out = res(box);
+    var c1 = h('input', { type: 'color', value: '#123a8f' }), c2 = h('input', { type: 'color', value: '#f3c969' });
+    var ang = h('input', { type: 'range', min: '0', max: '360', value: '120' });
+    var prev = h('div', { style: 'height:130px;border-radius:14px;border:1px solid rgba(255,255,255,.2)' });
+    var code = h('p');
+    function upd() { var css = 'linear-gradient(' + ang.value + 'deg, ' + c1.value + ', ' + c2.value + ')'; prev.style.background = css; code.textContent = 'background: ' + css + ';'; }
+    [c1,c2,ang].forEach(function(el){ el.addEventListener('input', upd); });
+    var row = h('div'); row.appendChild(field('Colour 1', c1)); row.appendChild(field('Colour 2', c2)); box.appendChild(row);
+    box.appendChild(field('Angle (degrees)', ang)); box.appendChild(prev); box.appendChild(code);
+    box.appendChild(btn('Copy CSS', function(){ copyText(code.textContent, out); })); upd();
+  }
+  function tContrast(box) {
+    var out = res(box);
+    var fg = h('input', { type: 'color', value: '#ffffff' }), bg = h('input', { type: 'color', value: '#123a8f' });
+    function lum(rgb) { function f(c){ c/=255; return c<=0.03928 ? c/12.92 : Math.pow((c+0.055)/1.055, 2.4); } return 0.2126*f(rgb[0]) + 0.7152*f(rgb[1]) + 0.0722*f(rgb[2]); }
+    function upd() {
+      var L1 = lum(hexToRgb(fg.value)), L2 = lum(hexToRgb(bg.value));
+      var ratio = (Math.max(L1,L2)+0.05)/(Math.min(L1,L2)+0.05);
+      function badge(name, ok) { return name + ': ' + (ok ? 'PASS \u2713' : 'FAIL \u2717'); }
+      lines(out, ['Contrast ratio: ' + ratio.toFixed(2) + ' : 1', badge('WCAG AA — normal text (needs 4.5)', ratio>=4.5), badge('WCAG AA — large text (needs 3)', ratio>=3), badge('WCAG AAA — normal text (needs 7)', ratio>=7)]);
+    }
+    [fg,bg].forEach(function(el){ el.addEventListener('input', upd); });
+    var row = h('div'); row.appendChild(field('Text colour', fg)); row.appendChild(field('Background colour', bg)); box.appendChild(row); upd();
+  }
+  function tAspect(box) {
+    var out = res(box);
+    var W = num({ placeholder: 'Width', step: 'any', value: '1920' }), H = num({ placeholder: 'Height', step: 'any', value: '1080' });
+    var TW = num({ placeholder: 'New width', step: 'any', value: '1280' });
+    box.appendChild(field('Original width', W)); box.appendChild(field('Original height', H)); box.appendChild(field('New width (to resize proportionally)', TW));
+    box.appendChild(btn('Calculate ratio', function(){
+      var w=parseFloat(W.value), hh=parseFloat(H.value), tw=parseFloat(TW.value);
+      if(!(w>0&&hh>0)){ out.textContent='Please enter width and height.'; return; }
+      function gcd(a,b){ return b ? gcd(b, a%b) : a; } var g = gcd(Math.round(w), Math.round(hh)) || 1;
+      var msg = ['Aspect ratio: ' + (Math.round(w)/g) + ' : ' + (Math.round(hh)/g), 'Decimal: ' + (w/hh).toFixed(4)];
+      if (tw>0) msg.push('At width ' + tw + ', the height should be ' + Math.round(tw*hh/w) + '.');
+      lines(out, msg);
+    }));
+  }
+  function tImgColorPicker(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'image/*' });
+    var cv = h('canvas', { style: 'max-width:100%;border-radius:12px;cursor:crosshair;display:none' });
+    var sw = h('div', { style: 'height:56px;border-radius:12px;border:1px solid rgba(255,255,255,.25);display:none' });
+    file.addEventListener('change', function(){
+      var f = file.files[0]; if (!f) return;
+      var img = new Image();
+      img.onload = function(){
+        var scale = Math.min(1, 640/img.width); cv.width = Math.round(img.width*scale); cv.height = Math.round(img.height*scale);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); cv.style.display='block'; sw.style.display='block';
+        out.textContent = 'Now tap anywhere on the image to pick its colour.'; URL.revokeObjectURL(img.src);
+      };
+      img.src = URL.createObjectURL(f);
+    });
+    cv.addEventListener('click', function(e){
+      var r = cv.getBoundingClientRect(), x = Math.floor((e.clientX-r.left)*cv.width/r.width), y = Math.floor((e.clientY-r.top)*cv.height/r.height);
+      var d = cv.getContext('2d').getImageData(x, y, 1, 1).data, hx = rgbToHex(d[0], d[1], d[2]);
+      sw.style.background = hx; out.textContent = 'Colour: ' + hx.toUpperCase() + '  ·  RGB(' + d[0] + ', ' + d[1] + ', ' + d[2] + ') — tap the code result to copy.';
+      copyText(hx.toUpperCase(), null);
+    });
+    box.appendChild(field('Choose an image', file)); box.appendChild(cv); box.appendChild(sw);
+    out.textContent = 'Your image never leaves your device.';
+  }
+  function tLorem(box) {
+    var out = res(box);
+    var words = 'lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua enim ad minim veniam quis nostrud exercitation ullamco laboris nisi aliquip ex ea commodo consequat duis aute irure in reprehenderit voluptate velit esse cillum fugiat nulla pariatur excepteur sint occaecat cupidatat non proident sunt culpa qui officia deserunt mollit anim id est laborum'.split(' ');
+    var kind = h('select'); ['Paragraphs','Sentences','Words'].forEach(function(s){ kind.appendChild(h('option',null,s)); });
+    var cnt = num({ placeholder: 'How many', step: '1', value: '3' });
+    box.appendChild(field('Type', kind)); box.appendChild(field('How many', cnt));
+    function sentence(n) { var s=''; for (var i=0;i<n;i++) s += words[Math.floor(Math.random()*words.length)] + ' '; return s.trim().charAt(0).toUpperCase() + s.trim().slice(1) + '.'; }
+    box.appendChild(btn('Generate', function(){
+      var n = Math.max(1, Math.min(50, parseInt(cnt.value)||3)), res2 = '';
+      if (kind.value==='Words') { var a=[]; for (var i=0;i<n;i++) a.push(words[Math.floor(Math.random()*words.length)]); res2 = a.join(' '); }
+      else if (kind.value==='Sentences') { var b=[]; for (var j=0;j<n;j++) b.push(sentence(8+Math.floor(Math.random()*8))); res2 = b.join(' '); }
+      else { var c=[]; for (var k=0;k<n;k++) { var s2=[]; for (var q=0;q<4;q++) s2.push(sentence(8+Math.floor(Math.random()*8))); c.push(s2.join(' ')); } res2 = c.join('\n\n'); }
+      out.textContent = res2;
+    }));
+    box.appendChild(btn('Copy text', function(){ copyText(out.textContent, out, 'Text copied.'); }));
+  }
+  function tPxRem(box) {
+    var out = res(box);
+    var val = num({ placeholder: 'Value', step: 'any', value: '16' });
+    var un = h('select'); [['Pixels (px)',1],['Rem (rem)',16],['Em (em)',16],['Points (pt)',1.3333],['Percent of 16px (%)',0.16]].forEach(function(o){ un.appendChild(h('option',{value:o[1]},o[0])); });
+    box.appendChild(field('Value', val)); box.appendChild(field('From unit', un));
+    box.appendChild(btn('Convert', function(){
+      var v = parseFloat(val.value); if (isNaN(v)) { out.textContent='Please enter a value.'; return; }
+      var px = v*parseFloat(un.value);
+      lines(out, ['Pixels: ' + px.toFixed(2) + ' px', 'Rem / Em: ' + (px/16).toFixed(4) + ' rem', 'Points: ' + (px/1.3333).toFixed(2) + ' pt', 'Percent: ' + (px/16*100).toFixed(2) + ' %']);
+    }));
+    out.textContent = 'Base size is 16px, the web standard.';
+  }
+  function tShadow(box) {
+    var out = res(box);
+    var X = h('input', { type: 'range', min: '-60', max: '60', value: '8' }), Y = h('input', { type: 'range', min: '-60', max: '60', value: '12' }), BL = h('input', { type: 'range', min: '0', max: '100', value: '24' }), SP = h('input', { type: 'range', min: '-30', max: '60', value: '0' });
+    var col = h('input', { type: 'color', value: '#000000' }), OP = h('input', { type: 'range', min: '0', max: '100', value: '35' });
+    var prev = h('div', { style: 'height:120px;margin:14px;border-radius:16px;background:#fdfdfd' });
+    var code = h('p');
+    function upd() {
+      var rgb = hexToRgb(col.value), css = X.value + 'px ' + Y.value + 'px ' + BL.value + 'px ' + SP.value + 'px rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + (OP.value/100) + ')';
+      prev.style.boxShadow = css; code.textContent = 'box-shadow: ' + css + ';';
+    }
+    [X,Y,BL,SP,col,OP].forEach(function(el){ el.addEventListener('input', upd); });
+    box.appendChild(field('Horizontal offset', X)); box.appendChild(field('Vertical offset', Y)); box.appendChild(field('Blur', BL)); box.appendChild(field('Spread', SP));
+    var row = h('div'); row.appendChild(field('Shadow colour', col)); row.appendChild(field('Opacity', OP)); box.appendChild(row);
+    box.appendChild(prev); box.appendChild(code);
+    box.appendChild(btn('Copy CSS', function(){ copyText(code.textContent, out); })); upd();
+  }
+
   /* ---------- dispatch ---------- */
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
@@ -814,7 +947,8 @@
     'qr-code-generator': tQr, 'scientific-calculator': tSciCalc, 'stopwatch-timer': tStopwatch,
     'image-to-pdf': tImgToPdf, 'pdf-to-image': tPdfToImg,
     'calendar': tCalendar, 'translator': tTranslator, 'currency-converter': tCurrency, 'country-capital-finder': tCapital,
-    'concrete-mix-calculator': tConcreteMix, 'brick-calculator': tBrick, 'concrete-volume-calculator': tConcreteVol, 'steel-weight-calculator': tSteelWeight, 'tile-calculator': tTiles, 'ohms-law-calculator': tOhmsLaw, 'voltage-drop-calculator': tVoltageDrop, 'power-converter': tPowerConvert, 'torque-converter': tTorque
+    'concrete-mix-calculator': tConcreteMix, 'brick-calculator': tBrick, 'concrete-volume-calculator': tConcreteVol, 'steel-weight-calculator': tSteelWeight, 'tile-calculator': tTiles, 'ohms-law-calculator': tOhmsLaw, 'voltage-drop-calculator': tVoltageDrop, 'power-converter': tPowerConvert, 'torque-converter': tTorque,
+    'color-palette-generator': tPalette, 'gradient-generator': tGradient, 'contrast-checker': tContrast, 'aspect-ratio-calculator': tAspect, 'image-color-picker': tImgColorPicker, 'lorem-ipsum-generator': tLorem, 'px-to-rem-converter': tPxRem, 'box-shadow-generator': tShadow
   };
   function init() {
     var box = document.getElementById('tool');
