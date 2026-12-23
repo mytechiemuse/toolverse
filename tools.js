@@ -931,6 +931,118 @@
     box.appendChild(btn('Copy CSS', function(){ copyText(code.textContent, out); })); upd();
   }
 
+  function tUuid(box) {
+    var out = res(box);
+    function gen() {
+      var arr = [];
+      for (var i = 0; i < 5; i++) arr.push((crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c){ var r = Math.random()*16|0, v = c==='x' ? r : (r&0x3|0x8); return v.toString(16); })));
+      lines(out, arr);
+    }
+    box.appendChild(btn('Generate 5 UUIDs', gen));
+    box.appendChild(btn('Copy all', function(){ copyText(out.textContent.replace(/\n/g, '\n'), out, 'UUIDs copied.'); }));
+    gen();
+  }
+  function tTimestamp(box) {
+    var out = res(box);
+    var ts = num({ placeholder: 'Unix timestamp (seconds)', step: '1' });
+    var dt = h('input', { type: 'datetime-local' });
+    box.appendChild(field('Unix timestamp (seconds)', ts));
+    box.appendChild(btn('Convert timestamp to date', function(){
+      var v = parseInt(ts.value); if (isNaN(v)) { out.textContent = 'Please enter a timestamp.'; return; }
+      var d = new Date(v*1000);
+      lines(out, ['Date: ' + d.toLocaleString(), 'UTC: ' + d.toUTCString()]);
+    }));
+    box.appendChild(field('Pick a date & time', dt));
+    box.appendChild(btn('Convert date to timestamp', function(){
+      if (!dt.value) { out.textContent = 'Please pick a date.'; return; }
+      lines(out, ['Unix timestamp: ' + Math.floor(new Date(dt.value).getTime()/1000) + ' seconds']);
+    }));
+    box.appendChild(btn('Current timestamp now', function(){
+      lines(out, ['Now: ' + Math.floor(Date.now()/1000) + '  ·  ' + new Date().toLocaleString()]);
+    }));
+  }
+  function tResume(box) {
+    var out = res(box);
+    var name = h('input', { type: 'text', placeholder: 'Your full name' });
+    var title = h('input', { type: 'text', placeholder: 'Job title — e.g. Sales Executive' });
+    var contact = h('input', { type: 'text', placeholder: 'Email · Phone · City' });
+    var summary = h('textarea', { rows: '3', placeholder: 'Two or three lines about you and your experience…' });
+    var skills = h('input', { type: 'text', placeholder: 'Skills, separated by commas' });
+    var exp = h('textarea', { rows: '5', placeholder: 'One job per line — e.g. Sales Executive, ABC Trading, 2021–2024: Grew sales 20%' });
+    var edu = h('textarea', { rows: '3', placeholder: 'One per line — e.g. B.Com, University of Madras, 2019' });
+    var prev = h('div', { style: 'background:#ffffff;color:#152030;border-radius:12px;padding:22px;margin-top:12px;font-family:Georgia,serif' });
+    function esc(t) { return (t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+    function upd() {
+      var html = '<h1 style="margin:0;font-size:26px;color:#0b2a5b">' + esc(name.value || 'Your Name') + '</h1>';
+      if (title.value) html += '<p style="margin:2px 0;color:#9a6a0c;font-weight:700">' + esc(title.value) + '</p>';
+      if (contact.value) html += '<p style="margin:2px 0;font-size:13px;color:#444">' + esc(contact.value) + '</p>';
+      if (summary.value) html += '<h3 style="margin:14px 0 4px;color:#0b2a5b">Summary</h3><p style="margin:0;font-size:14px;line-height:1.55">' + esc(summary.value) + '</p>';
+      if (skills.value) html += '<h3 style="margin:14px 0 4px;color:#0b2a5b">Skills</h3><p style="margin:0;font-size:14px">' + esc(skills.value) + '</p>';
+      if (exp.value) html += '<h3 style="margin:14px 0 4px;color:#0b2a5b">Experience</h3>' + exp.value.split('\n').filter(Boolean).map(function(l){ return '<p style="margin:0 0 6px;font-size:14px;line-height:1.5">' + esc(l) + '</p>'; }).join('');
+      if (edu.value) html += '<h3 style="margin:14px 0 4px;color:#0b2a5b">Education</h3>' + edu.value.split('\n').filter(Boolean).map(function(l){ return '<p style="margin:0 0 6px;font-size:14px">' + esc(l) + '</p>'; }).join('');
+      prev.innerHTML = html;
+    }
+    [name,title,contact,summary,skills,exp,edu].forEach(function(el){ el.addEventListener('input', upd); });
+    box.appendChild(field('Full name', name)); box.appendChild(field('Job title', title)); box.appendChild(field('Contact line', contact));
+    box.appendChild(field('Summary', summary)); box.appendChild(field('Skills', skills)); box.appendChild(field('Experience', exp)); box.appendChild(field('Education', edu));
+    box.appendChild(prev);
+    box.appendChild(btn('Print / Save as PDF', function(){
+      var w = window.open('', '_blank');
+      if (!w) { out.textContent = 'Your browser blocked the print window — please allow pop-ups for this site and try again.'; return; }
+      w.document.write('<html><head><title>Resume — ' + esc(name.value || 'CV') + '</title></head><body style="font-family:Georgia,serif;max-width:720px;margin:24px auto;color:#152030">' + prev.innerHTML + '</body></html>');
+      w.document.close(); w.focus(); setTimeout(function(){ w.print(); }, 350);
+    }));
+    out.textContent = 'Fill the form — your resume builds itself below. Nothing is uploaded anywhere.';
+    upd();
+  }
+  function tCoverLetter(box) {
+    var out = res(box);
+    var nm = h('input', { type: 'text', placeholder: 'Your name' });
+    var role = h('input', { type: 'text', placeholder: 'Job title you are applying for' });
+    var comp = h('input', { type: 'text', placeholder: 'Company name' });
+    var yrs = h('input', { type: 'text', placeholder: 'e.g. 3 years of sales experience in the UAE' });
+    var contact = h('input', { type: 'text', placeholder: 'Your phone and email' });
+    box.appendChild(field('Your name', nm)); box.appendChild(field('Job title', role)); box.appendChild(field('Company', comp)); box.appendChild(field('Your strongest point', yrs)); box.appendChild(field('Contact line', contact));
+    box.appendChild(btn('Write my cover letter', function(){
+      if (!nm.value || !role.value || !comp.value) { out.textContent = 'Please fill at least your name, the job title and the company.'; return; }
+      var d = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+      var letter = d + '\n\nDear Hiring Manager,\n\nI am writing to apply for the ' + role.value + ' position at ' + comp.value + '. With ' + (yrs.value || 'relevant experience') + ', I am confident I can contribute to your team from the first week.\n\nI take pride in honest, hard work and in learning quickly. My experience has taught me to handle customers and colleagues with patience and respect, and to finish what I start.\n\nI would welcome the chance to discuss how I can help ' + comp.value + '. Thank you for your time and consideration.\n\nSincerely,\n' + nm.value + (contact.value ? '\n' + contact.value : '');
+      out.textContent = letter;
+    }));
+    box.appendChild(btn('Copy letter', function(){ copyText(out.textContent, out, 'Cover letter copied.'); }));
+  }
+  function tSalary(box) {
+    var out = res(box);
+    var amt = num({ placeholder: 'Amount', step: 'any', value: '5000' });
+    var per = h('select'); [['Year',2080],['Month',173.33],['Week',40],['Day',8],['Hour',1]].forEach(function(o){ per.appendChild(h('option',{value:o[1]},'per '+o[0])); }); per.value='173.33';
+    box.appendChild(field('Salary amount', amt)); box.appendChild(field('Period', per));
+    box.appendChild(btn('Convert', function(){
+      var a = parseFloat(amt.value); if (!(a>0)) { out.textContent = 'Please enter an amount.'; return; }
+      var hr = a/parseFloat(per.value);
+      function f(x){ return x.toLocaleString(undefined, { maximumFractionDigits: 0 }); }
+      lines(out, ['Per year: ' + f(hr*2080), 'Per month: ' + f(hr*2080/12), 'Per week: ' + f(hr*40), 'Per day (8 hrs): ' + f(hr*8), 'Per hour: ' + f(hr)]);
+      out.textContent += ' Based on a 40-hour week, before tax and deductions.';
+    }));
+  }
+  function tDateCalc(box) {
+    var out = res(box);
+    var d1 = h('input', { type: 'date' }), d2 = h('input', { type: 'date' });
+    box.appendChild(field('From date', d1)); box.appendChild(field('To date', d2));
+    box.appendChild(btn('Days between dates', function(){
+      if (!d1.value || !d2.value) { out.textContent = 'Please pick both dates.'; return; }
+      var days = Math.round(Math.abs(new Date(d2.value) - new Date(d1.value))/86400000);
+      lines(out, ['Days between: ' + days, 'That is ' + (days/7).toFixed(1) + ' weeks, or about ' + (days/30.44).toFixed(1) + ' months.']);
+    }));
+    var base = h('input', { type: 'date' }), n = num({ placeholder: 'Days to add (use minus to go back)', step: '1', value: '30' });
+    box.appendChild(field('Start date', base)); box.appendChild(field('Add days', n));
+    box.appendChild(btn('Add days to date', function(){
+      if (!base.value) { out.textContent = 'Please pick a start date.'; return; }
+      var d = new Date(base.value); d.setDate(d.getDate() + (parseInt(n.value)||0));
+      lines(out, ['Result date: ' + d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })]);
+    }));
+    out.textContent = 'Handy for notice periods, probation dates, visa validity and contracts.';
+  }
+
   /* ---------- dispatch ---------- */
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
@@ -948,7 +1060,8 @@
     'image-to-pdf': tImgToPdf, 'pdf-to-image': tPdfToImg,
     'calendar': tCalendar, 'translator': tTranslator, 'currency-converter': tCurrency, 'country-capital-finder': tCapital,
     'concrete-mix-calculator': tConcreteMix, 'brick-calculator': tBrick, 'concrete-volume-calculator': tConcreteVol, 'steel-weight-calculator': tSteelWeight, 'tile-calculator': tTiles, 'ohms-law-calculator': tOhmsLaw, 'voltage-drop-calculator': tVoltageDrop, 'power-converter': tPowerConvert, 'torque-converter': tTorque,
-    'color-palette-generator': tPalette, 'gradient-generator': tGradient, 'contrast-checker': tContrast, 'aspect-ratio-calculator': tAspect, 'image-color-picker': tImgColorPicker, 'lorem-ipsum-generator': tLorem, 'px-to-rem-converter': tPxRem, 'box-shadow-generator': tShadow
+    'color-palette-generator': tPalette, 'gradient-generator': tGradient, 'contrast-checker': tContrast, 'aspect-ratio-calculator': tAspect, 'image-color-picker': tImgColorPicker, 'lorem-ipsum-generator': tLorem, 'px-to-rem-converter': tPxRem, 'box-shadow-generator': tShadow,
+    'uuid-generator': tUuid, 'timestamp-converter': tTimestamp, 'resume-builder': tResume, 'cover-letter-generator': tCoverLetter, 'salary-converter': tSalary, 'date-calculator': tDateCalc
   };
   function init() {
     var box = document.getElementById('tool');
