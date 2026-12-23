@@ -1415,6 +1415,50 @@
     out.textContent = 'Your personal code library — saved only in this browser.';
   }
 
+  function tRedact(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'image/*' });
+    var cv = h('canvas', { style: 'max-width:100%;border-radius:12px;display:none;touch-action:none;cursor:crosshair' });
+    var img = null, boxes = [], drag = null;
+    function redraw() {
+      if (!img) return;
+      var ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0, cv.width, cv.height);
+      ctx.fillStyle = '#000';
+      boxes.forEach(function(b){ ctx.fillRect(b.x, b.y, b.w, b.h); });
+      if (drag) ctx.fillRect(drag.x, drag.y, drag.w, drag.h);
+    }
+    function pos(e) {
+      var r = cv.getBoundingClientRect();
+      return { x: (e.clientX - r.left)*cv.width/r.width, y: (e.clientY - r.top)*cv.height/r.height };
+    }
+    file.addEventListener('change', function(){
+      var f = file.files[0]; if (!f) return;
+      img = new Image();
+      img.onload = function(){
+        var scale = Math.min(1, 1600/Math.max(img.width, img.height));
+        cv.width = Math.round(img.width*scale); cv.height = Math.round(img.height*scale);
+        boxes = []; cv.style.display = 'block'; redraw(); URL.revokeObjectURL(img.src);
+        out.textContent = 'Now drag over every name, number or detail you want to hide.';
+      };
+      img.src = URL.createObjectURL(f);
+    });
+    cv.addEventListener('pointerdown', function(e){ if (!img) return; var p = pos(e); drag = { x: p.x, y: p.y, w: 0, h: 0, sx: p.x, sy: p.y }; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointermove', function(e){ if (!drag) return; var p = pos(e); drag.x = Math.min(drag.sx, p.x); drag.y = Math.min(drag.sy, p.y); drag.w = Math.abs(p.x - drag.sx); drag.h = Math.abs(p.y - drag.sy); redraw(); });
+    cv.addEventListener('pointerup', function(){ if (!drag) return; if (drag.w > 4 && drag.h > 4) boxes.push({ x: drag.x, y: drag.y, w: drag.w, h: drag.h }); drag = null; redraw(); out.textContent = boxes.length + ' area(s) hidden. Download when you are done.'; });
+    box.appendChild(field('Photo or screenshot of the document', file));
+    box.appendChild(cv);
+    box.appendChild(btn('Undo last box', function(){ boxes.pop(); redraw(); }));
+    box.appendChild(btn('Clear all boxes', function(){ boxes = []; redraw(); }));
+    box.appendChild(btn('Download redacted image', function(){
+      if (!img) { out.textContent = 'Choose an image first.'; return; }
+      redraw();
+      var a = h('a', { href: cv.toDataURL('image/png'), download: 'redacted.png' }); a.click();
+      out.textContent = 'Downloaded. The black boxes are burned into this image — the hidden details cannot be recovered from it.';
+    }));
+    out.textContent = 'Hide names, phone numbers, account numbers and addresses before you share a document. The photo never leaves your device.';
+  }
+
   /* ---------- dispatch ---------- */
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
@@ -1436,7 +1480,7 @@
     'uuid-generator': tUuid, 'timestamp-converter': tTimestamp, 'resume-builder': tResume, 'cover-letter-generator': tCoverLetter, 'salary-converter': tSalary, 'date-calculator': tDateCalc,
     'gpa-calculator': tGpa, 'study-timer': tStudyTimer, 'quadratic-solver': tQuadratic, 'roman-numeral-converter': tRoman, 'gst-vat-calculator': tGst, 'profit-margin-calculator': tMargin, 'break-even-calculator': tBreakeven, 'invoice-generator': tInvoice, 'golden-hour-calculator': tGoldenHour, 'depth-of-field-calculator': tDof, 'print-size-calculator': tPrintSize, 'rule-500-calculator': t500Rule,
     'youtube-money-calculator': tYtMoney, 'hashtag-generator': tHashtags, 'video-file-size-calculator': tVideoSize, 'upload-time-calculator': tUploadTime, 'slow-motion-calculator': tSlowMo, 'film-storage-calculator': tFilmStorage, 'call-sheet-generator': tCallSheet, 'shot-list-generator': tShotList,
-    'document-scanner': tScanner, 'notes': tNotes, 'code-snippets': tSnippets
+    'document-scanner': tScanner, 'notes': tNotes, 'code-snippets': tSnippets, 'document-redaction': tRedact
   };
   function init() {
     var box = document.getElementById('tool');
