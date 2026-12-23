@@ -1043,6 +1043,287 @@
     out.textContent = 'Handy for notice periods, probation dates, visa validity and contracts.';
   }
 
+  function tGpa(box) {
+    var out = res(box);
+    var ta = h('textarea', { rows: '6', placeholder: 'One subject per line: grade point, credits\nExample:\n9,4\n8,3\n10,2' });
+    box.appendChild(field('Subjects (grade point 0–10, credits)', ta));
+    box.appendChild(btn('Calculate GPA', function(){
+      var lines = ta.value.split('\n').filter(function(l){ return l.trim(); }), tp = 0, tc = 0;
+      lines.forEach(function(l){ var p = l.split(',').map(function(x){ return parseFloat(x); }); if (p.length>=2 && !isNaN(p[0]) && !isNaN(p[1])) { tp += p[0]*p[1]; tc += p[1]; } });
+      if (!tc) { out.textContent = 'Please enter lines like "9,4" — grade point, then credits.'; return; }
+      var g = tp/tc;
+      lines2(out, ['GPA / CGPA: ' + g.toFixed(2) + ' out of 10', 'Approximate percentage: ' + (g*9.5).toFixed(1) + '% (CGPA \u00D7 9.5, the CBSE method)', 'Total credits counted: ' + tc]);
+    }));
+    function lines2(o, a){ lines(o, a); }
+  }
+  function tStudyTimer(box) {
+    var out = res(box);
+    var mins = num({ placeholder: 'Minutes', step: '1', value: '25' });
+    var disp = h('div', { 'class': 'big' }, '25:00');
+    var left = 25*60, iv = null;
+    function show(){ var m = Math.floor(left/60), s = left%60; disp.textContent = m + ':' + ('0'+s).slice(-2); }
+    function stop(){ if (iv) { clearInterval(iv); iv = null; } }
+    box.appendChild(field('Study minutes (25 is the classic Pomodoro)', mins)); box.appendChild(disp);
+    box.appendChild(btn('Start', function(){ stop(); left = Math.max(1, parseInt(mins.value)||25)*60; show(); iv = setInterval(function(){ left--; show(); if (left<=0) { stop(); out.textContent = 'Time! Take a 5-minute break, then go again.'; } }, 1000); }));
+    box.appendChild(btn('Pause', stop));
+    box.appendChild(btn('Reset', function(){ stop(); left = (parseInt(mins.value)||25)*60; show(); }));
+    out.textContent = 'Focus on one topic until the timer ends — no phone.';
+  }
+  function tQuadratic(box) {
+    var out = res(box);
+    var A = num({ placeholder: 'a', step: 'any', value: '1' }), Bq = num({ placeholder: 'b', step: 'any', value: '-3' }), C = num({ placeholder: 'c', step: 'any', value: '2' });
+    box.appendChild(field('a (x\u00B2 term)', A)); box.appendChild(field('b (x term)', Bq)); box.appendChild(field('c (constant)', C));
+    box.appendChild(btn('Solve ax\u00B2 + bx + c = 0', function(){
+      var a = parseFloat(A.value), b = parseFloat(Bq.value), c = parseFloat(C.value);
+      if (!a) { out.textContent = 'a must not be 0 for a quadratic equation.'; return; }
+      var d = b*b - 4*a*c;
+      if (d < 0) lines(out, ['Discriminant: ' + d.toFixed(3), 'No real roots — the roots are complex: ' + (-b/(2*a)).toFixed(3) + ' \u00B1 ' + (Math.sqrt(-d)/(2*a)).toFixed(3) + 'i']);
+      else { var r1 = (-b + Math.sqrt(d))/(2*a), r2 = (-b - Math.sqrt(d))/(2*a); lines(out, ['Discriminant: ' + d.toFixed(3), 'x\u2081 = ' + r1.toFixed(4), 'x\u2082 = ' + r2.toFixed(4)]); }
+    }));
+  }
+  function tRoman(box) {
+    var out = res(box);
+    var n = num({ placeholder: 'Number (1–3999)', step: '1', value: '2026' });
+    var r = h('input', { type: 'text', placeholder: 'Roman numeral — e.g. MMXXVI' });
+    box.appendChild(field('Number', n));
+    box.appendChild(btn('To Roman', function(){
+      var v = parseInt(n.value); if (!(v>=1 && v<=3999)) { out.textContent = 'Enter a number between 1 and 3999.'; return; }
+      var table = [[1000,'M'],[900,'CM'],[500,'D'],[400,'CD'],[100,'C'],[90,'XC'],[50,'L'],[40,'XL'],[10,'X'],[9,'IX'],[5,'V'],[4,'IV'],[1,'I']], s = '';
+      table.forEach(function(t){ while (v>=t[0]) { s += t[1]; v -= t[0]; } });
+      lines(out, [n.value + ' in Roman numerals: ' + s]);
+    }));
+    box.appendChild(field('Roman numeral', r));
+    box.appendChild(btn('To Number', function(){
+      var s = (r.value||'').toUpperCase().trim(), vals = { I:1, V:5, X:10, L:50, C:100, D:500, M:1000 }, total = 0, ok = s.length>0;
+      for (var i = 0; i < s.length; i++) { var cur = vals[s[i]], nxt = vals[s[i+1]]||0; if (!cur) { ok = false; break; } total += (cur < nxt) ? -cur : cur; }
+      lines(out, ok ? [s + ' = ' + total] : ['That does not look like a valid Roman numeral.']);
+    }));
+  }
+  function tGst(box) {
+    var out = res(box);
+    var amt = num({ placeholder: 'Amount', step: 'any', value: '1000' });
+    var rate = h('select'); [['UAE VAT 5%',5],['GST 5%',5],['GST 12%',12],['GST 18%',18],['GST 28%',28],['VAT 15% (Saudi)',15]].forEach(function(o){ rate.appendChild(h('option',{value:o[1]},o[0])); }); rate.value='5';
+    var mode = h('select'); ['Add tax to amount','Remove tax from amount'].forEach(function(o){ mode.appendChild(h('option',null,o)); });
+    box.appendChild(field('Amount', amt)); box.appendChild(field('Tax rate', rate)); box.appendChild(field('Mode', mode));
+    box.appendChild(btn('Calculate', function(){
+      var a = parseFloat(amt.value), rt = parseFloat(rate.value); if (!(a>0)) { out.textContent = 'Please enter an amount.'; return; }
+      if (mode.selectedIndex === 0) { var tax = a*rt/100; lines(out, ['Amount: ' + a.toFixed(2), 'Tax (' + rt + '%): ' + tax.toFixed(2), 'Total with tax: ' + (a+tax).toFixed(2)]); }
+      else { var base = a/(1+rt/100); lines(out, ['Amount before tax: ' + base.toFixed(2), 'Tax included (' + rt + '%): ' + (a-base).toFixed(2), 'Total you entered: ' + a.toFixed(2)]); }
+    }));
+  }
+  function tMargin(box) {
+    var out = res(box);
+    var cost = num({ placeholder: 'Cost price', step: 'any', value: '800' }), price = num({ placeholder: 'Selling price', step: 'any', value: '1000' });
+    box.appendChild(field('Cost price', cost)); box.appendChild(field('Selling price', price));
+    box.appendChild(btn('Calculate margin', function(){
+      var c = parseFloat(cost.value), p = parseFloat(price.value); if (!(c>0 && p>0)) { out.textContent = 'Enter both prices.'; return; }
+      var profit = p-c;
+      lines(out, ['Profit per unit: ' + profit.toFixed(2), 'Profit margin: ' + (profit/p*100).toFixed(2) + '% (of selling price)', 'Markup: ' + (profit/c*100).toFixed(2) + '% (on cost)']);
+    }));
+  }
+  function tBreakeven(box) {
+    var out = res(box);
+    var fixed = num({ placeholder: 'Fixed costs per month', step: 'any', value: '10000' }), price = num({ placeholder: 'Selling price per unit', step: 'any', value: '250' }), vc = num({ placeholder: 'Variable cost per unit', step: 'any', value: '150' });
+    box.appendChild(field('Fixed costs (rent, salaries…)', fixed)); box.appendChild(field('Selling price per unit', price)); box.appendChild(field('Variable cost per unit (materials…)', vc));
+    box.appendChild(btn('Find break-even point', function(){
+      var f = parseFloat(fixed.value), p = parseFloat(price.value), v = parseFloat(vc.value);
+      if (!(f>=0 && p>v)) { out.textContent = 'Selling price must be higher than the variable cost.'; return; }
+      var units = Math.ceil(f/(p-v));
+      lines(out, ['Break-even: ' + units.toLocaleString() + ' units per month', 'Revenue at break-even: ' + (units*p).toLocaleString(), 'Every unit after that adds ' + (p-v).toFixed(2) + ' of profit.']);
+    }));
+  }
+  function tInvoice(box) {
+    var out = res(box);
+    var seller = h('input', { type: 'text', placeholder: 'Your business name' });
+    var buyer = h('input', { type: 'text', placeholder: 'Customer name' });
+    var items = h('textarea', { rows: '5', placeholder: 'One item per line: Description, Qty, Rate\nExample:\nLogo design, 1, 500\nBusiness cards, 100, 2' });
+    var tax = num({ placeholder: 'Tax % (0 if none)', step: 'any', value: '5' });
+    box.appendChild(field('From (your business)', seller)); box.appendChild(field('Bill to (customer)', buyer)); box.appendChild(field('Items', items)); box.appendChild(field('Tax %', tax));
+    box.appendChild(btn('Create invoice', function(){
+      var rows = items.value.split('\n').filter(Boolean), sub = 0, body = '';
+      rows.forEach(function(l){ var p = l.split(','); var q = parseFloat(p[p.length-2])||0, rt = parseFloat(p[p.length-1])||0, d = p.slice(0, p.length-2).join(','); var tot = q*rt; sub += tot; body += '<tr><td style="padding:6px;border-bottom:1px solid #ddd">' + d.replace(/</g,'&lt;') + '</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">' + q + '</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">' + rt.toFixed(2) + '</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">' + tot.toFixed(2) + '</td></tr>'; });
+      if (!sub) { out.textContent = 'Add at least one item line like "Logo design, 1, 500".'; return; }
+      var tx = sub*(parseFloat(tax.value)||0)/100;
+      var html = '<div style="background:#fff;color:#152030;border-radius:12px;padding:22px;font-family:Arial,sans-serif"><h1 style="margin:0;color:#0b2a5b">INVOICE</h1><p style="margin:4px 0;font-size:13px">From: <b>' + (seller.value||'').replace(/</g,'&lt;') + '</b> · Bill to: <b>' + (buyer.value||'').replace(/</g,'&lt;') + '</b> · Date: ' + new Date().toLocaleDateString('en-GB') + '</p><table style="width:100%;border-collapse:collapse;font-size:14px;margin-top:10px"><tr><th style="text-align:left;padding:6px;border-bottom:2px solid #0b2a5b">Item</th><th style="text-align:right;padding:6px;border-bottom:2px solid #0b2a5b">Qty</th><th style="text-align:right;padding:6px;border-bottom:2px solid #0b2a5b">Rate</th><th style="text-align:right;padding:6px;border-bottom:2px solid #0b2a5b">Amount</th></tr>' + body + '</table><p style="text-align:right;font-size:14px;margin:10px 0 0">Subtotal: ' + sub.toFixed(2) + '<br>Tax: ' + tx.toFixed(2) + '<br><b style="font-size:17px">Total: ' + (sub+tx).toFixed(2) + '</b></p></div>';
+      out.innerHTML = html;
+      out.textContent += '';
+    }));
+    box.appendChild(btn('Print / Save as PDF', function(){ window.print(); }));
+    out.textContent = 'Fill the boxes and tap Create invoice. Use Print to save it — choose only the invoice area by printing from a screenshot if needed.';
+  }
+  function tGoldenHour(box) {
+    var out = res(box);
+    var date = h('input', { type: 'date' }); date.value = new Date().toISOString().slice(0,10);
+    var lat = num({ placeholder: 'Latitude', step: 'any', value: '25.2048' }), lng = num({ placeholder: 'Longitude', step: 'any', value: '55.2708' });
+    box.appendChild(field('Date', date)); box.appendChild(field('Latitude (Dubai 25.20, Chennai 13.08)', lat)); box.appendChild(field('Longitude (Dubai 55.27, Chennai 80.27)', lng));
+    box.appendChild(btn('Calculate sun times', function(){
+      var la = parseFloat(lat.value), ln = parseFloat(lng.value), d = new Date(date.value || new Date());
+      if (isNaN(la) || isNaN(ln)) { out.textContent = 'Please enter latitude and longitude.'; return; }
+      var start = Date.UTC(d.getUTCFullYear(), 0, 0), N = Math.floor((d - start)/86400000);
+      var lngHour = ln/15, rad = Math.PI/180;
+      function calc(isRise) {
+        var t = N + ((isRise ? 6 : 18) - lngHour)/24;
+        var M = (0.9856*t) - 3.289; M = ((M % 360) + 360) % 360;
+        var L = (M + 1.916*Math.sin(M*rad) + 0.020*Math.sin(2*M*rad) + 282.634) % 360; if (L < 0) L += 360;
+        var RA = Math.atan(0.91764*Math.tan(L*rad))/rad; RA = ((RA % 360) + 360) % 360; RA += (Math.floor(L/90)*90 - Math.floor(RA/90)*90); RA /= 15;
+        var sinDec = 0.39782*Math.sin(L*rad), cosDec = Math.cos(Math.asin(sinDec));
+        var cosH = (Math.cos(90.833*rad) - sinDec*Math.sin(la*rad))/(cosDec*Math.cos(la*rad));
+        if (cosH > 1 || cosH < -1) return null;
+        var H = isRise ? 360 - Math.acos(cosH)/rad : Math.acos(cosH)/rad; H /= 15;
+        var T = H + RA - 0.06571*t - 6.622, UT = ((T - lngHour) % 24 + 24) % 24;
+        return UT;
+      }
+      function fmt(ut) { if (ut === null) return '—'; var hh = Math.floor(ut), mm = Math.round((ut-hh)*60); if (mm === 60) { hh++; mm = 0; } var ap = hh >= 12 ? 'PM' : 'AM'; var h12 = hh % 12; if (h12 === 0) h12 = 12; return h12 + ':' + ('0'+mm).slice(-2) + ' ' + ap + ' (UTC)'; }
+      var sr = calc(true), ss = calc(false);
+      lines(out, ['Sunrise: ' + fmt(sr), 'Morning golden hour: about 1 hour after sunrise', 'Sunset: ' + fmt(ss), 'Evening golden hour: about 1 hour before sunset', 'Times are in UTC — add your timezone offset (UAE +4, India +5:30).']);
+    }));
+  }
+  function tDof(box) {
+    var out = res(box);
+    var focal = num({ placeholder: 'Focal length (mm)', step: 'any', value: '50' }), ap = num({ placeholder: 'Aperture (f-number)', step: 'any', value: '2.8' }), dist = num({ placeholder: 'Subject distance (m)', step: 'any', value: '3' });
+    var sensor = h('select'); [['Full frame',0.029],['APS-C (Canon)',0.019],['APS-C (Sony/Nikon)',0.023],['Micro Four Thirds',0.015]].forEach(function(o){ sensor.appendChild(h('option',{value:o[1]},o[0])); });
+    box.appendChild(field('Focal length (mm)', focal)); box.appendChild(field('Aperture (f/)', ap)); box.appendChild(field('Subject distance (m)', dist)); box.appendChild(field('Sensor', sensor));
+    box.appendChild(btn('Calculate depth of field', function(){
+      var f = parseFloat(focal.value), N2 = parseFloat(ap.value), s = parseFloat(dist.value)*1000, c = parseFloat(sensor.value);
+      if (!(f>0 && N2>0 && s>f)) { out.textContent = 'Please check the values.'; return; }
+      var H = (f*f)/(N2*c) + f, near = s*(H-f)/(H+s-2*f), far = s*(H-f)/(H-s) ;
+      lines(out, ['Hyperfocal distance: ' + (H/1000).toFixed(2) + ' m', 'Sharp from: ' + (near/1000).toFixed(2) + ' m', 'Sharp to: ' + (s >= H ? 'infinity' : (far/1000).toFixed(2) + ' m'), 'Total depth of field: ' + (s >= H ? 'to infinity' : ((far-near)/1000).toFixed(2) + ' m')]);
+    }));
+  }
+  function tPrintSize(box) {
+    var out = res(box);
+    var W = num({ placeholder: 'Image width (px)', step: '1', value: '6000' }), H = num({ placeholder: 'Image height (px)', step: '1', value: '4000' }), dpi = num({ placeholder: 'Print quality (DPI)', step: '1', value: '300' });
+    box.appendChild(field('Image width (pixels)', W)); box.appendChild(field('Image height (pixels)', H)); box.appendChild(field('DPI (300 = top quality, 150 = large posters)', dpi));
+    box.appendChild(btn('Calculate print size', function(){
+      var w = parseFloat(W.value), hh = parseFloat(H.value), d = parseFloat(dpi.value); if (!(w>0 && hh>0 && d>0)) { out.textContent = 'Fill all three values.'; return; }
+      lines(out, ['Largest print at ' + d + ' DPI: ' + (w/d).toFixed(1) + ' \u00D7 ' + (hh/d).toFixed(1) + ' inches', 'In centimetres: ' + (w/d*2.54).toFixed(1) + ' \u00D7 ' + (hh/d*2.54).toFixed(1) + ' cm', 'Megapixels: ' + (w*hh/1000000).toFixed(1) + ' MP']);
+    }));
+  }
+  function t500Rule(box) {
+    var out = res(box);
+    var focal = num({ placeholder: 'Focal length (mm)', step: 'any', value: '24' });
+    var crop = h('select'); [['Full frame',1],['APS-C Sony/Nikon (1.5\u00D7)',1.5],['APS-C Canon (1.6\u00D7)',1.6],['Micro Four Thirds (2\u00D7)',2]].forEach(function(o){ crop.appendChild(h('option',{value:o[1]},o[0])); });
+    box.appendChild(field('Focal length (mm)', focal)); box.appendChild(field('Sensor', crop));
+    box.appendChild(btn('Calculate max shutter speed', function(){
+      var f = parseFloat(focal.value); if (!(f>0)) { out.textContent = 'Enter the focal length.'; return; }
+      var s = 500/(f*parseFloat(crop.value));
+      lines(out, ['500 Rule: use ' + s.toFixed(1) + ' seconds or faster for sharp stars', 'NPF rule (stricter, sharper): about ' + (s/2.5).toFixed(1) + ' seconds', 'Tip: a dark site away from city lights matters more than the exact number.']);
+    }));
+  }
+
+  function tYtMoney(box) {
+    var out = res(box);
+    var views = num({ placeholder: 'Views per day', step: '1', value: '10000' });
+    var niche = h('select');
+    [['Entertainment / Vlogs',1,3],['Tech',3,8],['Finance / Business',8,20],['Kids content',0.5,2],['Education',2,6],['YouTube Shorts (any niche)',0.03,0.1]].forEach(function(o){ niche.appendChild(h('option',{value:o[1]+','+o[2]},o[0])); });
+    box.appendChild(field('Views per day', views)); box.appendChild(field('Channel niche (sets the RPM range)', niche));
+    box.appendChild(btn('Estimate earnings', function(){
+      var v = parseFloat(views.value); if (!(v>0)) { out.textContent = 'Enter your daily views.'; return; }
+      var r = niche.value.split(',').map(Number), lo = v/1000*r[0], hi = v/1000*r[1];
+      function f(x){ return x.toLocaleString(undefined, { maximumFractionDigits: 0 }); }
+      lines(out, ['Estimated per day: $' + f(lo) + ' – $' + f(hi), 'Estimated per month: $' + f(lo*30) + ' – $' + f(hi*30), 'Estimated per year: $' + f(lo*365) + ' – $' + f(hi*365), 'Honest note: this is a rough estimate from typical RPM ranges. Real earnings depend on audience country, watch time and season — many channels earn outside this range.']);
+    }));
+  }
+  function tHashtags(box) {
+    var out = res(box);
+    var kw = h('input', { type: 'text', placeholder: 'Your topic — e.g. street food' });
+    var topic = h('select');
+    var BANK = {
+      'Photography': ['#photography','#photooftheday','#instaphoto','#photographer','#naturephotography','#portraitphotography','#streetphotography','#travelphotography','#photographylovers','#capturethemoment'],
+      'Food': ['#foodie','#foodphotography','#instafood','#foodstagram','#yummy','#foodblogger','#homecooking','#foodlover','#tasty','#streetfood'],
+      'Travel': ['#travel','#wanderlust','#travelgram','#instatravel','#travelphotography','#explore','#adventure','#vacation','#travelblogger','#beautifuldestinations'],
+      'Fitness': ['#fitness','#gym','#workout','#fitnessmotivation','#training','#health','#fit','#gymlife','#exercise','#bodybuilding'],
+      'Business': ['#business','#entrepreneur','#smallbusiness','#startup','#marketing','#success','#businessowner','#hustle','#entrepreneurlife','#branding'],
+      'Music': ['#music','#musician','#instamusic','#livemusic','#newmusic','#singer','#musicvideo','#musiclover','#producer','#indiemusic'],
+      'Fashion': ['#fashion','#style','#ootd','#fashionblogger','#instafashion','#outfitoftheday','#fashionstyle','#streetstyle','#moda','#lookbook'],
+      'Film & Video': ['#filmmaking','#cinematography','#videography','#filmmaker','#cinematic','#videoediting','#shortfilm','#behindthescenes','#director','#filmproduction'],
+      'Tech': ['#technology','#tech','#gadgets','#innovation','#smartphone','#techreview','#instatech','#android','#iphone','#technews']
+    };
+    Object.keys(BANK).forEach(function(k){ topic.appendChild(h('option', null, k)); });
+    box.appendChild(field('Your topic (optional)', kw)); box.appendChild(field('Category', topic));
+    box.appendChild(btn('Generate hashtags', function(){
+      var tags = BANK[topic.value].slice();
+      if (kw.value.trim()) { var mine = '#' + kw.value.trim().toLowerCase().replace(/[^a-z0-9 ]/g,'').replace(/ +/g,''); if (mine.length > 1) tags.unshift(mine); }
+      out.textContent = tags.join(' ');
+    }));
+    box.appendChild(btn('Copy hashtags', function(){ copyText(out.textContent, out, 'Hashtags copied.'); }));
+    out.textContent = 'Pick a category — about 10 well-matched hashtags beat 30 random ones.';
+  }
+  function tVideoSize(box) {
+    var out = res(box);
+    var dur = num({ placeholder: 'Duration (minutes)', step: 'any', value: '10' });
+    var br = h('select'); [['4K video (45 Mbps)',45],['1080p high quality (16 Mbps)',16],['1080p standard (8 Mbps)',8],['720p (5 Mbps)',5],['Audio only (0.32 Mbps)',0.32]].forEach(function(o){ br.appendChild(h('option',{value:o[1]},o[0])); });
+    box.appendChild(field('Duration (minutes)', dur)); box.appendChild(field('Quality / bitrate', br));
+    box.appendChild(btn('Calculate file size', function(){
+      var d = parseFloat(dur.value); if (!(d>0)) { out.textContent = 'Enter the duration.'; return; }
+      var mb = parseFloat(br.value)*d*60/8;
+      lines(out, ['Estimated size: ' + (mb >= 1024 ? (mb/1024).toFixed(2) + ' GB' : mb.toFixed(0) + ' MB'), 'Real files vary a little with content — busy scenes compress less than still ones.']);
+    }));
+  }
+  function tUploadTime(box) {
+    var out = res(box);
+    var size = num({ placeholder: 'File size', step: 'any', value: '2' });
+    var unit = h('select'); ['GB','MB'].forEach(function(u){ unit.appendChild(h('option', null, u)); });
+    var speed = num({ placeholder: 'Upload speed (Mbps)', step: 'any', value: '20' });
+    box.appendChild(field('File size', size)); box.appendChild(field('Unit', unit)); box.appendChild(field('Upload speed (Mbps) — check your plan or a speed test', speed));
+    box.appendChild(btn('Calculate upload time', function(){
+      var s = parseFloat(size.value), sp = parseFloat(speed.value); if (!(s>0 && sp>0)) { out.textContent = 'Enter size and speed.'; return; }
+      var mbits = s*(unit.value === 'GB' ? 8192 : 8), secs = mbits/sp;
+      var hh = Math.floor(secs/3600), mm = Math.floor((secs%3600)/60), ss2 = Math.round(secs%60);
+      lines(out, ['Upload time: about ' + (hh ? hh + ' hr ' : '') + mm + ' min ' + ss2 + ' sec', 'Tip: upload overnight or schedule the post — most platforms let you upload early and publish later.']);
+    }));
+  }
+  function tSlowMo(box) {
+    var out = res(box);
+    var rec = num({ placeholder: 'Recorded at (fps)', step: 'any', value: '120' }), play = num({ placeholder: 'Played back at (fps)', step: 'any', value: '24' }), len = num({ placeholder: 'Clip length (seconds)', step: 'any', value: '10' });
+    box.appendChild(field('Recorded frame rate (fps)', rec)); box.appendChild(field('Playback frame rate (fps)', play)); box.appendChild(field('Real clip length (seconds)', len));
+    box.appendChild(btn('Calculate slow motion', function(){
+      var r = parseFloat(rec.value), p = parseFloat(play.value), l = parseFloat(len.value); if (!(r>0 && p>0 && l>0)) { out.textContent = 'Fill all three values.'; return; }
+      var factor = r/p, dur = l*factor;
+      lines(out, ['Slow-down factor: ' + factor.toFixed(2) + '\u00D7 slower', 'On screen it will run: ' + dur.toFixed(1) + ' seconds', factor <= 1 ? 'Note: recording at or below playback speed gives no slow motion.' : 'Smooth slow motion needs the recorded rate to be a clean multiple of playback.']);
+    }));
+  }
+  function tFilmStorage(box) {
+    var out = res(box);
+    var br = num({ placeholder: 'Bitrate (Mbps)', step: 'any', value: '100' });
+    var hrs = num({ placeholder: 'Hours shot per day', step: 'any', value: '2' }), days = num({ placeholder: 'Shooting days', step: '1', value: '3' });
+    box.appendChild(field('Camera bitrate (Mbps) — check your camera menu', br)); box.appendChild(field('Hours per day', hrs)); box.appendChild(field('Shooting days', days));
+    box.appendChild(btn('Calculate storage', function(){
+      var b = parseFloat(br.value), hh = parseFloat(hrs.value), d = parseFloat(days.value); if (!(b>0 && hh>0 && d>0)) { out.textContent = 'Fill all three values.'; return; }
+      var gb = b*3600/8/1000*hh*d;
+      lines(out, ['Total footage: about ' + (gb >= 1000 ? (gb/1000).toFixed(2) + ' TB' : gb.toFixed(0) + ' GB'), 'Per day: ' + (b*3600/8/1000*hh).toFixed(0) + ' GB — carry at least double in cards and backup drives.', 'Rule of every set: two copies before any card is formatted.']);
+    }));
+  }
+  function tCallSheet(box) {
+    var out = res(box);
+    var prod = h('input', { type: 'text', placeholder: 'Film / project name' });
+    var date = h('input', { type: 'date' }), call = h('input', { type: 'text', placeholder: 'Call time — e.g. 6:30 AM' });
+    var loc = h('input', { type: 'text', placeholder: 'Location' });
+    var scenes = h('textarea', { rows: '4', placeholder: 'Scenes today — one per line' });
+    var cast = h('textarea', { rows: '3', placeholder: 'Cast & crew — one per line' });
+    box.appendChild(field('Production', prod)); box.appendChild(field('Shoot date', date)); box.appendChild(field('Call time', call)); box.appendChild(field('Location', loc)); box.appendChild(field('Scenes', scenes)); box.appendChild(field('Cast & crew', cast));
+    box.appendChild(btn('Create call sheet', function(){
+      function esc(t){ return (t||'').replace(/</g,'&lt;'); }
+      function list(t){ return (t||'').split('\n').filter(Boolean).map(function(l){ return '<p style="margin:0 0 4px;font-size:14px">' + esc(l) + '</p>'; }).join(''); }
+      out.innerHTML = '<div style="background:#fff;color:#152030;border-radius:12px;padding:22px;font-family:Arial,sans-serif"><h1 style="margin:0;color:#0b2a5b">CALL SHEET</h1><p style="font-size:15px;margin:6px 0"><b>' + esc(prod.value || 'Production') + '</b></p><p style="font-size:14px;margin:2px 0">Date: ' + esc(date.value) + ' · Call time: <b>' + esc(call.value) + '</b></p><p style="font-size:14px;margin:2px 0">Location: ' + esc(loc.value) + '</p><h3 style="color:#0b2a5b;margin:14px 0 4px">Scenes</h3>' + list(scenes.value) + '<h3 style="color:#0b2a5b;margin:14px 0 4px">Cast & Crew</h3>' + list(cast.value) + '</div>';
+    }));
+    box.appendChild(btn('Print / Save as PDF', function(){ window.print(); }));
+    out.textContent = 'Fill the boxes, create the sheet, then print or save it as a PDF to share with the team.';
+  }
+  function tShotList(box) {
+    var out = res(box);
+    var ta = h('textarea', { rows: '7', placeholder: 'One shot per line: Scene, Shot type, Description\nExample:\n1, Wide, Village street at dawn\n1, Close-up, Hero sees the letter' });
+    box.appendChild(field('Shots', ta));
+    box.appendChild(btn('Build shot list', function(){
+      var rows = ta.value.split('\n').filter(Boolean);
+      if (!rows.length) { out.textContent = 'Add at least one shot line.'; return; }
+      function esc(t){ return (t||'').replace(/</g,'&lt;'); }
+      var body = rows.map(function(l, i){ var p = l.split(','); return '<tr><td style="padding:6px;border-bottom:1px solid #ddd">' + (i+1) + '</td><td style="padding:6px;border-bottom:1px solid #ddd">' + esc(p[0]||'') + '</td><td style="padding:6px;border-bottom:1px solid #ddd">' + esc(p[1]||'') + '</td><td style="padding:6px;border-bottom:1px solid #ddd">' + esc(p.slice(2).join(',')) + '</td></tr>'; }).join('');
+      out.innerHTML = '<div style="background:#fff;color:#152030;border-radius:12px;padding:18px;font-family:Arial,sans-serif"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th style="text-align:left;padding:6px;border-bottom:2px solid #0b2a5b">#</th><th style="text-align:left;padding:6px;border-bottom:2px solid #0b2a5b">Scene</th><th style="text-align:left;padding:6px;border-bottom:2px solid #0b2a5b">Shot</th><th style="text-align:left;padding:6px;border-bottom:2px solid #0b2a5b">Description</th></tr>' + body + '</table></div>';
+    }));
+    box.appendChild(btn('Print / Save as PDF', function(){ window.print(); }));
+  }
+
   /* ---------- dispatch ---------- */
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
@@ -1061,7 +1342,9 @@
     'calendar': tCalendar, 'translator': tTranslator, 'currency-converter': tCurrency, 'country-capital-finder': tCapital,
     'concrete-mix-calculator': tConcreteMix, 'brick-calculator': tBrick, 'concrete-volume-calculator': tConcreteVol, 'steel-weight-calculator': tSteelWeight, 'tile-calculator': tTiles, 'ohms-law-calculator': tOhmsLaw, 'voltage-drop-calculator': tVoltageDrop, 'power-converter': tPowerConvert, 'torque-converter': tTorque,
     'color-palette-generator': tPalette, 'gradient-generator': tGradient, 'contrast-checker': tContrast, 'aspect-ratio-calculator': tAspect, 'image-color-picker': tImgColorPicker, 'lorem-ipsum-generator': tLorem, 'px-to-rem-converter': tPxRem, 'box-shadow-generator': tShadow,
-    'uuid-generator': tUuid, 'timestamp-converter': tTimestamp, 'resume-builder': tResume, 'cover-letter-generator': tCoverLetter, 'salary-converter': tSalary, 'date-calculator': tDateCalc
+    'uuid-generator': tUuid, 'timestamp-converter': tTimestamp, 'resume-builder': tResume, 'cover-letter-generator': tCoverLetter, 'salary-converter': tSalary, 'date-calculator': tDateCalc,
+    'gpa-calculator': tGpa, 'study-timer': tStudyTimer, 'quadratic-solver': tQuadratic, 'roman-numeral-converter': tRoman, 'gst-vat-calculator': tGst, 'profit-margin-calculator': tMargin, 'break-even-calculator': tBreakeven, 'invoice-generator': tInvoice, 'golden-hour-calculator': tGoldenHour, 'depth-of-field-calculator': tDof, 'print-size-calculator': tPrintSize, 'rule-500-calculator': t500Rule,
+    'youtube-money-calculator': tYtMoney, 'hashtag-generator': tHashtags, 'video-file-size-calculator': tVideoSize, 'upload-time-calculator': tUploadTime, 'slow-motion-calculator': tSlowMo, 'film-storage-calculator': tFilmStorage, 'call-sheet-generator': tCallSheet, 'shot-list-generator': tShotList
   };
   function init() {
     var box = document.getElementById('tool');
