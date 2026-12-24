@@ -383,3 +383,15 @@ input[type=month]{min-height:48px}
 .hero .sbar{width:min(500px,100%)}
 .hero input{padding:13px 20px 13px 48px}
 }
+/* ===== hero banner size fix (2026-12-24) ===== */
+/* Owner: the full-width banner + hero covered nearly the whole first screen on his desktop monitor, pushing the tools below the fold ("we don't want it this big; the content should be visible near the top"). The banner IMAGE is unchanged — no crop, no recompression — only its DISPLAY box shrinks: on >=1240px the banner is centred in a max-width:1150px box (height auto, aspect preserved, whole composition visible) and the hero's black background makes the side margins invisible. The text overlay (.hero .w) is positioned against .hero, whose height is still driven by the banner box, so wordmark/headline/subtext/search stay centred on the banner's black centre; overlay text sizes are trimmed a touch to fit the smaller box. Phone (<1240px) keeps the stacked full-width layout, with slightly tighter hero text padding so content starts sooner. */
+@media (min-width:1240px){
+.hero-art{max-width:1150px;margin:0 auto}
+.hero .brandbig{font-size:clamp(34px,3vw,50px)}
+.hero h1{font-size:clamp(1.6rem,2.4vw,2.4rem)}
+.hero p{margin:0 0 13px}
+.hero .hero-motion{margin:0 0 10px}
+}
+@media (max-width:1239px){
+.hero .w{padding:24px 20px 34px}
+}
