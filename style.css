@@ -361,7 +361,7 @@ input[type=month]{min-height:48px}
 .dentry select.de-ap{margin-top:0;width:auto;flex:0 0 88px;min-width:0}
 
 /* ===== hero owner banner (2026-12-24) ===== */
-/* The hero art is now the owner's own full black-and-gold banner (engineer/director/photographer left, doctors/chef/businesswoman right, 7 gold tool icons across the top, empty black centre), used AS-IS — no crop, no recolours — embedded as a WebP data URI in index.html. Layout: on wide screens (>=1240px) the banner is in normal flow and defines the hero height, and the brand + headline + subtext + search sit over its empty black centre; below 1240px the banner shows full-width and the text flows underneath it on the same black background. GOLD RULE (owner, 2026-12-24): gold is reserved for the GEARQO logo and its logo text only (.brandbig + header .logo) — the headline is clean bright white, and the rotating "Try it now" phrase is white too. Motion: one very slow, subtle scale on the banner image (transform ONLY, 1 -> 1.018, alternate); the old hero-fx glow/sheen layer is hidden so nothing else moves; fully static under prefers-reduced-motion. */
+/* The hero art is now the owner's own full black-and-gold banner (engineer/designer/businesswoman/coder/student left, homemaker/cameraman/photographer/guitarist/businessman right, an arc of 9 glossy gold icons across the top, empty black centre), used AS-IS — no crop, no recolours — embedded as a WebP data URI in index.html. Layout: on wide screens (>=1240px) the banner is in normal flow and defines the hero height, and the brand + headline + subtext + search sit over its empty black centre; below 1240px the banner shows full-width and the text flows underneath it on the same black background. GOLD RULE (owner, 2026-12-24): gold is reserved for the GEARQO logo and its logo text only (.brandbig + header .logo) — the headline is clean bright white, and the rotating "Try it now" phrase is white too. Motion: one very slow, subtle scale on the banner image (transform ONLY, 1 -> 1.018, alternate); the old hero-fx glow/sheen layer is hidden so nothing else moves; fully static under prefers-reduced-motion. */
 .hero{background:#000;padding:0;border-bottom:1px solid rgba(236,201,135,.25)}
 .hero-art{position:relative;inset:auto;width:100%;height:auto;opacity:1}
 .hero-art img{width:100%;height:auto;object-fit:contain;object-position:50% 50%;display:block;transform-origin:50% 45%;animation:heroBannerZoom 26s ease-in-out infinite alternate}
@@ -394,4 +394,16 @@ input[type=month]{min-height:48px}
 }
 @media (max-width:1239px){
 .hero .w{padding:24px 20px 34px}
+}
+
+/* ===== hero banner v31 layout (2026-12-24) ===== */
+/* The owner's NEW banner (arc of 9 icons; engineer/designer/businesswoman/coder/student left, homemaker/cameraman/photographer/guitarist/businessman right) has its people standing closer to the middle than the previous banner, so its empty black centre is narrower: the full text overlay no longer fits over it without touching the people. New layout on >=1240px: the banner (max-width:1000px, height 344px, whole composition visible, no crop) carries ONLY the two elements that sit in genuinely empty zones — the GEARQO wordmark in the black centre and the search bar over the dark floor band at the bottom centre — while the headline, subtext and "Try it now" line flow in a compact block directly below the banner on the same black hero, so the tools content still peeks into the first screen. Phone (<1240px) keeps the fully stacked layout. Gold stays on the logo/wordmark only; the headline stays white. */
+@media (min-width:1240px){
+.hero-art{max-width:1000px;margin:0 auto}
+.hero .w{position:static;top:auto;bottom:auto;max-width:760px;margin:0 auto;padding:20px 20px 26px;display:block;text-align:center}
+.hero .brandbig{position:absolute;top:88px;left:50%;transform:translateX(-50%);z-index:2;margin:0;font-size:clamp(34px,3vw,50px)}
+.hero .sbar{position:absolute;top:262px;left:50%;transform:translateX(-50%);z-index:2;width:min(500px,92%);margin:0}
+.hero h1{font-size:clamp(1.7rem,2.6vw,2.5rem);line-height:1.12;margin:0 0 10px}
+.hero p{max-width:620px;margin:0 auto 12px;text-shadow:none}
+.hero .hero-motion{margin:0 auto}
 }
