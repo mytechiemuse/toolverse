@@ -280,9 +280,18 @@ section h2{font-size:1.1rem;margin:0 0 12px;padding:9px 13px;background:#0d1526;
 .gq-sw{flex:1 1 104px;min-height:88px;border-radius:12px;padding:10px;display:flex;flex-direction:column;justify-content:flex-end;cursor:pointer;border:1px solid rgba(255,255,255,.18);font-weight:700;font-size:13px;word-break:break-all}
 
 /* homemakers welcome banner + everyday list tools (added with the Everyday/Homemakers batch) */
-.hw-banner{background:linear-gradient(135deg,rgba(244,167,187,.20),rgba(207,161,79,.16));border:1px solid rgba(244,167,187,.5);border-radius:16px;padding:20px 22px;margin:0 0 18px}
+.hw-banner{position:relative;overflow:hidden;background:linear-gradient(135deg,rgba(219,96,138,.36),rgba(150,62,110,.28) 46%,rgba(198,128,40,.32));border:1px solid rgba(243,170,188,.68);border-radius:16px;padding:20px 22px;margin:0 0 18px}
 .hw-banner h3{margin:0 0 6px;font-size:1.45rem;color:#ffd9a8}
 .hw-banner p{margin:0;color:#f3e3d3;font-size:15px;line-height:1.55}
+.hw-banner h3,.hw-banner p{position:relative}
+.hw-star{position:absolute;color:#ffe9b8;opacity:.25;pointer-events:none;animation:hwTwinkle 3.4s ease-in-out infinite alternate}
+.hw-star.s1{top:10px;right:24px;font-size:17px}
+.hw-star.s2{top:44%;right:7%;font-size:11px;animation-duration:2.7s;animation-delay:.5s}
+.hw-star.s3{bottom:12px;right:17%;font-size:13px;animation-duration:3.9s;animation-delay:1.1s}
+.hw-star.s4{top:12px;left:36%;font-size:10px;animation-duration:3s;animation-delay:.8s}
+.hw-star.s5{bottom:10px;left:7%;font-size:12px;animation-duration:4.2s;animation-delay:1.6s}
+.hw-star.s6{top:14px;left:11%;font-size:9px;animation-duration:2.9s;animation-delay:2s}
+@keyframes hwTwinkle{from{opacity:.18;transform:scale(.82)}to{opacity:.95;transform:scale(1.12)}}
 .xr{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--b);border-radius:10px;margin-top:8px;background:rgba(255,255,255,.03)}
 .xr .xg{flex:1}
 .xr.done .xg{opacity:.55;text-decoration:line-through}
