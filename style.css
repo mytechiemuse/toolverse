@@ -85,10 +85,10 @@ section h2{font-size:1.1rem;margin:0 0 12px;padding:9px 13px;background:#0d1526;
 .view[hidden]{display:none!important}
 @media (max-width:560px){.tabbar{padding-bottom:10px}.tabbar a{padding:7px 13px;font-size:13px}}
 
-/* Tab-bar scroll arrows (2026-12-24): edge lanes are constant gutters on the scroll container, so the first/last tab is never parked under an arrow and visibility toggles never shift the scroll range. Owner restyle (2026-12-24): no filled disc — a golden ring outline with a golden chevron inside and a transparent centre; one click steps exactly one tab. */
+/* Tab-bar scroll arrows (2026-12-24): edge lanes are constant gutters on the scroll container, so the first/last tab is never parked under an arrow and visibility toggles never shift the scroll range. Owner FINAL restyle (2026-12-24): no ring, no disc, no fill — just the bare golden arrow mark alone on an invisible 40px tap area; one click steps exactly one tab. */
 .tabwrap{position:relative}
 .tabbar{padding:2px 50px 12px}
-.tabarrow{position:absolute;top:0;width:40px;height:40px;border-radius:50%;border:2px solid #cfa14f;background:transparent;color:#ecc987;font-size:26px;font-weight:800;line-height:1;cursor:pointer;z-index:5;display:flex;align-items:center;justify-content:center;padding:0 0 3px}
+.tabarrow{position:absolute;top:0;width:40px;height:40px;border:none;background:none;color:#ecc987;font-size:29px;font-weight:800;line-height:1;cursor:pointer;z-index:5;display:flex;align-items:center;justify-content:center;padding:0 0 3px}
 .tabarrow[hidden]{display:none!important}
 .ta-l{left:5px}
 .ta-r{right:5px}
