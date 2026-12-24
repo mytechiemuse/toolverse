@@ -75,3 +75,12 @@ section h2{font-size:1.1rem;margin:0 0 12px;padding:9px 13px;background:#0d1526;
 .mtm .links{display:flex;flex-wrap:wrap;gap:8px}
 .mtm .links a{flex:none;text-decoration:none;color:var(--a);border:1px solid rgba(236,201,135,.4);border-radius:999px;padding:7px 14px;font-size:.85rem;font-weight:600;background:rgba(236,201,135,.06)}
 .mtm .links a:hover{border-color:var(--a2);color:#f7e7bb}
+
+/* Tabbed section views (2026-12-24): header tab bar + one view at a time; hidden views never paint (blink fix) */
+.tw{max-width:1120px;margin:auto;padding:0 20px}
+.tabbar{display:flex;gap:8px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none}
+.tabbar::-webkit-scrollbar{display:none}
+.tabbar a{flex:none;margin:0;color:#dbe4f0;text-decoration:none;border:1px solid rgba(207,161,79,.4);border-radius:999px;padding:8px 15px;font-size:14px;font-weight:700;background:#10131a}
+.tabbar a.on{background:linear-gradient(180deg,#f7e7bb,#cfa14f);color:#171106;border-color:#cfa14f}
+.view[hidden]{display:none!important}
+@media (max-width:560px){.tabbar{padding-bottom:10px}.tabbar a{padding:7px 13px;font-size:13px}}
