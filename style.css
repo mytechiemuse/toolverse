@@ -224,3 +224,19 @@ section h2{font-size:1.1rem;margin:0 0 12px;padding:9px 13px;background:#0d1526;
 .hero{background:radial-gradient(760px 360px at 50% -60px,rgba(255,190,120,.28) 0%,transparent 62%),linear-gradient(140deg,#2a0f2e,#571c4e 55%,#8a2a54)}
 .hero-art::after{background:linear-gradient(180deg,rgba(26,6,20,.45),rgba(26,6,20,.58) 55%,rgba(26,6,20,.70))}
 .fx-g1{background:radial-gradient(circle,rgba(217,164,255,.30) 0%,rgba(217,164,255,0) 65%)}
+
+/* ===== rail rectangle restyle (2026-12-24) ===== */
+/* Owner: rail ads looked too simple/small and the pair felt cramped. Cards are now proper medium-rectangle format (300px wide, taller image, roomier padding/type) and the two cards on each side stack vertically with a clear 22px gap. Geometry: content column 1120px (560 half) + 24px clear gap + 300px card = rail outer edge 884px from centre; viewport edge clearance is >=16px only from 1800px up, so the show breakpoint moves 1600px -> 1800px and rails are suppressed in between. Cards still live in .rail-wrap below the hero and can never touch the hero or the content column. */
+@media(min-width:1600px) and (max-width:1799.98px){.rail{display:none}}
+@media(min-width:1800px){
+.rail{width:300px}
+.rail-l{left:calc(50% - 884px)}
+.rail-r{right:calc(50% - 884px)}
+.rail-c{padding:18px 17px;margin-bottom:22px;border-radius:16px}
+.rail-c:last-child{margin-bottom:0}
+.rail-img{height:118px;border-radius:10px;margin-bottom:13px}
+.rail-badge{width:42px;height:42px;font-size:14px;border-radius:11px}
+.rail-c b{font-size:16px}
+.rail-tag{font-size:13px;margin-top:9px}
+.rail-cta{font-size:13px;padding:8px 17px;margin-top:12px}
+}
