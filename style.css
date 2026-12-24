@@ -309,3 +309,18 @@ table.sheet input.scell:focus{background:#12203c;outline:1px solid #cfa14f}
 .tbar{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
 .tbar .btn{margin:0;padding:7px 12px}
 .taxnote{color:#9aa7ba;font-size:.92rem;margin:2px 0 6px}
+
+/* ===== rail slim panels + three-ad lineup (2026-12-24) ===== */
+/* Owner: NOT boxy billboard cards. The rails are slim, page-integrated vertical panels: no card borders, no shadow boxes, no gradient card backgrounds - each panel sits directly on the page background with the brand image, brand name and a one-line tagline stacked vertically, plus a small AD label. Exactly three ads: Dubai Gold, Scanqo, Worldqo. Geometry unchanged (344px column, outer edge 924px from centre), so the show breakpoint stays 1880px: at 1600px the gutter beside the 1120px content column is only 240px wide, and a 344px panel cannot fit there without touching the content. */
+@media(min-width:1880px){
+.rail-c{background:none;border:none;border-radius:0;box-shadow:none;padding:10px 6px;margin-bottom:34px;text-align:center}
+.rail-c:hover{transform:none;box-shadow:none}
+.rail-img{height:280px;border-radius:10px;margin-bottom:14px}
+.rail-c b{display:block;font-size:18px}
+.rail-dg b{color:#ecc987}
+.rail-sq b{color:#6fe3bb}
+.rail-wq b{color:#e8c96a}
+.rail-c .rail-tag{color:var(--m);font-size:14px;margin-top:6px}
+.rail-ad{top:16px;right:14px;background:rgba(5,8,15,.55);border:none;color:rgba(255,255,255,.88);font-size:9px;padding:2px 6px;border-radius:4px}
+.rail-c:hover b{text-decoration:underline}
+}
