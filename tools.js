@@ -207,6 +207,78 @@
     if (amount > cap) { amount = cap; capped = true; }
     return { days: Math.round(days * 100) / 100, amount: Math.round(amount * 100) / 100, eligible: true, capped: capped };
   };
+  /* ---------- HR & workers math (unit-tested) ---------- */
+  TV.dateOnly = function (iso) {
+    var p = String(iso || '').split('-');
+    if (p.length !== 3) return null;
+    var d = new Date(+p[0], +p[1] - 1, +p[2]);
+    return isNaN(d) ? null : d;
+  };
+  TV.isoOf = function (d) {
+    function p(n) { return ('0' + n).slice(-2); }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  };
+  TV.dayCounts = function (fromIso, toIso, weekend) {
+    var a = TV.dateOnly(fromIso), b = TV.dateOnly(toIso);
+    if (!a || !b || b < a) return null;
+    var wk = {}, total = 0, work = 0;
+    (weekend || []).forEach(function (d) { wk[d] = true; });
+    var d = new Date(a.getTime());
+    while (d <= b) {
+      total++;
+      if (!wk[d.getDay()]) work++;
+      d.setDate(d.getDate() + 1);
+    }
+    return { total: total, working: work, weekendDays: total - work };
+  };
+  TV.addDays = function (iso, n) {
+    var d = TV.dateOnly(iso);
+    if (!d) return null;
+    d.setDate(d.getDate() + (parseInt(n, 10) || 0));
+    return TV.isoOf(d);
+  };
+  TV.shiftMinutes = function (start, end, breakMins) {
+    function mins(t) {
+      var p = String(t || '').split(':');
+      if (p.length < 2) return null;
+      var v = (+p[0]) * 60 + (+p[1]);
+      return isNaN(v) ? null : v;
+    }
+    var s = mins(start), e = mins(end);
+    if (s === null || e === null) return null;
+    var gross = e - s;
+    if (gross <= 0) gross += 1440;
+    var net = gross - (parseFloat(breakMins) || 0);
+    if (net < 0) net = 0;
+    return { gross: gross, net: net, hours: Math.round(net / 60 * 100) / 100 };
+  };
+  TV.overtime = function (rows) {
+    var th = 0, tp = 0, ok = false;
+    (rows || []).forEach(function (r) {
+      var hrs = parseFloat(r.hours) || 0, rate = parseFloat(r.rate) || 0, mult = parseFloat(r.mult) || 0;
+      if (hrs > 0 && rate > 0 && mult > 0) ok = true;
+      th += hrs; tp += hrs * rate * mult;
+    });
+    return ok ? { hours: Math.round(th * 100) / 100, pay: Math.round(tp * 100) / 100 } : null;
+  };
+  TV.salaryBreakdown = function (monthly, basicPct) {
+    if (!(monthly > 0) || !(basicPct > 0 && basicPct <= 100)) return null;
+    var basic = monthly * basicPct / 100, allow = monthly - basic;
+    function r2(x) { return Math.round(x * 100) / 100; }
+    return {
+      basic: r2(basic), allowances: r2(allow),
+      annualTotal: r2(monthly * 12), annualBasic: r2(basic * 12),
+      dailyBasic: r2(basic / 30), hourlyBasic: r2(basic / 30 / 8),
+      dailyTotal: r2(monthly / 30), hourlyTotal: r2(monthly / 30 / 8)
+    };
+  };
+  TV.attSummary = function (marks) {
+    var c = { P: 0, A: 0, L: 0, H: 0, W: 0, total: 0 };
+    (marks || []).forEach(function (m) { if (Object.prototype.hasOwnProperty.call(c, m)) { c[m]++; c.total++; } });
+    c.marked = c.P + c.A + c.L + c.H;
+    c.pct = c.marked > 0 ? Math.round(c.P / c.marked * 1000) / 10 : 0;
+    return c;
+  };
   TV.lateInterest = function (principal, ratePctPerYear, days) {
     if (!(principal > 0) || !(days > 0)) return null;
     var interest = principal * (ratePctPerYear || 0) / 100 * days / 365;
@@ -264,12 +336,178 @@
     (entries || []).forEach(function (e) { rows.push([esc(e.d), esc(e.t), esc(e.c), (parseFloat(e.a) || 0).toFixed(2)].join(',')); });
     return rows.join('\n');
   };
+  TV.rgbToCmyk = function (r, g, b) {
+    var R = r / 255, G = g / 255, B = b / 255;
+    var k = 1 - Math.max(R, G, B);
+    if (k >= 0.9999) return [0, 0, 0, 100];
+    var c = (1 - R - k) / (1 - k), m = (1 - G - k) / (1 - k), y = (1 - B - k) / (1 - k);
+    return [Math.round(c * 100), Math.round(m * 100), Math.round(y * 100), Math.round(k * 100)];
+  };
+  TV.cmykToRgb = function (c, m, y, k) {
+    var C = c / 100, M = m / 100, Y = y / 100, K = k / 100;
+    return [Math.round(255 * (1 - C) * (1 - K)), Math.round(255 * (1 - M) * (1 - K)), Math.round(255 * (1 - Y) * (1 - K))];
+  };
+  TV.hexToHsl = function (hex) {
+    var rgb = hexToRgb(hex), r = rgb[0] / 255, g = rgb[1] / 255, b = rgb[2] / 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, hh = 0, s = 0, d = mx - mn;
+    if (d) {
+      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      if (mx === r) hh = (g - b) / d + (g < b ? 6 : 0);
+      else if (mx === g) hh = (b - r) / d + 2;
+      else hh = (r - g) / d + 4;
+      hh *= 60;
+    }
+    return [Math.round(hh), Math.round(s * 100), Math.round(l * 100)];
+  };
+  TV.harmonies = function (hex) {
+    var hsl = TV.hexToHsl(hex), H = hsl[0], S = hsl[1], L = hsl[2];
+    function c(hue, s, l) { return hslToHex(((hue % 360) + 360) % 360, s == null ? S : s, l == null ? L : l); }
+    return {
+      'Complementary': [hex.toLowerCase(), c(H + 180)],
+      'Analogous': [c(H - 30), hex.toLowerCase(), c(H + 30)],
+      'Triadic': [hex.toLowerCase(), c(H + 120), c(H + 240)],
+      'Split-complementary': [hex.toLowerCase(), c(H + 150), c(H + 210)],
+      'Monochrome': [c(H, S, Math.max(8, L - 30)), c(H, S, Math.max(8, L - 15)), hex.toLowerCase(), c(H, S, Math.min(92, L + 15)), c(H, S, Math.min(92, L + 30))]
+    };
+  };
+  TV.PAPER = { 'A0': [841, 1189], 'A1': [594, 841], 'A2': [420, 594], 'A3': [297, 420], 'A4': [210, 297], 'A5': [148, 210], 'A6': [105, 148], 'Letter': [215.9, 279.4], 'Legal': [215.9, 355.6], 'Tabloid': [279.4, 431.8] };
   if (typeof window !== 'undefined') window.TV = TV;
   if (typeof module !== 'undefined' && module.exports) module.exports = TV;
 
   if (typeof document === 'undefined') return;
 
   /* ---------- DOM helpers ---------- */
+  /* ---------- everyday life + homemakers math (unit-tested) ---------- */
+  TV.r2 = function (n) { return Math.round(n * 100) / 100; };
+  TV.billSplit = function (total, tipPct, people) {
+    if (!(total >= 0) || !(people >= 1)) return null;
+    var tip = total * (tipPct || 0) / 100, grand = total + tip;
+    return { tip: TV.r2(tip), grand: TV.r2(grand), per: TV.r2(grand / people) };
+  };
+  TV.fuelTrip = function (distance, efficiency, price) {
+    if (!(distance > 0) || !(efficiency > 0) || !(price >= 0)) return null;
+    var fuel = distance / efficiency, cost = fuel * price;
+    return { fuel: TV.r2(fuel), cost: TV.r2(cost), perDist: TV.r2(cost / distance) };
+  };
+  TV.LAND = { sqft: 1, sqm: 10.7639, sqyd: 9, cent: 435.6, gunta: 1089, acre: 43560, hectare: 107639.104 };
+  TV.landConvert = function (value, from) {
+    if (!(value >= 0) || !TV.LAND[from]) return null;
+    var sqft = value * TV.LAND[from], out = {};
+    Object.keys(TV.LAND).forEach(function (k) { out[k] = Math.round(sqft / TV.LAND[k] * 10000) / 10000; });
+    return out;
+  };
+  TV.rentGuide = function (income) {
+    if (!(income > 0)) return null;
+    return { p25: TV.r2(income * 0.25), p30: TV.r2(income * 0.30), p40: TV.r2(income * 0.40) };
+  };
+  TV.applianceCost = function (watts, hoursPerDay, days, rate) {
+    if (!(watts > 0) || !(hoursPerDay > 0) || !(days > 0) || !(rate >= 0)) return null;
+    var units = watts * hoursPerDay * days / 1000;
+    return { units: TV.r2(units), cost: TV.r2(units * rate), perDay: TV.r2(units * rate / days) };
+  };
+  TV.marks = function (obtained, total) {
+    if (!(total > 0) || !(obtained >= 0)) return null;
+    var pct = obtained / total * 100, grade;
+    if (pct >= 90) grade = 'A+'; else if (pct >= 80) grade = 'A'; else if (pct >= 70) grade = 'B+';
+    else if (pct >= 60) grade = 'B'; else if (pct >= 50) grade = 'C'; else if (pct >= 40) grade = 'D';
+    else grade = 'Below 40';
+    return { pct: TV.r2(pct), grade: grade };
+  };
+  TV.attendance = function (attended, total, targetPct) {
+    if (!(total > 0) || !(attended >= 0) || attended > total || !(targetPct > 0) || targetPct >= 100) return null;
+    var p = targetPct / 100, pct = attended / total * 100, need = 0, canMiss = 0;
+    if (attended / total < p) need = Math.ceil((p * total - attended) / (1 - p) - 1e-9);
+    else canMiss = Math.floor((attended - p * total) / p + 1e-9);
+    return { pct: TV.r2(pct), need: Math.max(0, need), canMiss: Math.max(0, canMiss) };
+  };
+  TV.COOK_G = {
+    'All-purpose flour (maida)': 125, 'Whole wheat flour (atta)': 120, 'Rice flour': 160,
+    'Gram flour (besan)': 120, 'Semolina (rava / sooji)': 167, 'Granulated sugar': 200,
+    'Powdered sugar': 120, 'Brown sugar (packed)': 220, 'Raw rice (uncooked)': 185,
+    'Lentils / dal (uncooked)': 200, 'Rolled oats': 90, 'Cocoa powder': 100,
+    'Cornflour (cornstarch)': 128, 'Table salt': 273, 'Butter': 227, 'Oil': 218,
+    'Milk': 245, 'Curd / yogurt': 245, 'Honey': 340, 'Water': 236
+  };
+  TV.COOK_ML = { cup: 236.588, tbsp: 14.7868, tsp: 4.92892, ml: 1, l: 1000 };
+  TV.cookConvert = function (ing, amount, from, to) {
+    var perCup = TV.COOK_G[ing];
+    if (!perCup || !(amount >= 0)) return null;
+    var grams;
+    if (from === 'g') grams = amount;
+    else if (from === 'kg') grams = amount * 1000;
+    else if (TV.COOK_ML[from]) grams = amount * TV.COOK_ML[from] * perCup / 236.588;
+    else return null;
+    if (to === 'g') return TV.r2(grams);
+    if (to === 'kg') return TV.r2(grams / 1000);
+    if (TV.COOK_ML[to]) return TV.r2(grams / perCup * 236.588 / TV.COOK_ML[to]);
+    return null;
+  };
+  TV.budgetPlan = function (income, amounts) {
+    if (!(income >= 0) || !amounts) return null;
+    var spent = 0;
+    amounts.forEach(function (a) { spent += parseFloat(a) || 0; });
+    var balance = income - spent;
+    return { spent: TV.r2(spent), balance: TV.r2(balance), savedPct: income > 0 ? TV.r2(balance / income * 100) : 0 };
+  };
+  TV.elecBill = function (units, slabs, fixed) {
+    if (!(units >= 0) || !slabs || !slabs.length) return null;
+    var left = units, prev = 0, cost = 0, parts = [];
+    for (var i = 0; i < slabs.length && left > 0; i++) {
+      var cap = slabs[i].upTo > 0 ? Math.min(left, slabs[i].upTo - prev) : left;
+      if (cap < 0) cap = 0;
+      var c = cap * (parseFloat(slabs[i].rate) || 0);
+      parts.push({ units: TV.r2(cap), rate: parseFloat(slabs[i].rate) || 0, cost: TV.r2(c) });
+      cost += c; left -= cap; if (slabs[i].upTo > 0) prev = slabs[i].upTo;
+    }
+    return { parts: parts, energy: TV.r2(cost), fixed: TV.r2(fixed || 0), total: TV.r2(cost + (fixed || 0)) };
+  };
+  TV.chit = function (value, months, commissionPct, avgDividend, discountPct) {
+    if (!(value > 0) || !(months >= 1)) return null;
+    var monthly = value / months;
+    return {
+      monthly: TV.r2(monthly), totalPaid: TV.r2(monthly * months),
+      commission: TV.r2(value * (commissionPct || 0) / 100),
+      estDividends: TV.r2((avgDividend || 0) * months),
+      prizeEst: TV.r2(value * (1 - (discountPct || 0) / 100))
+    };
+  };
+  TV.lpg = function (price, lastDays, daysRunning) {
+    if (!(price > 0) || !(lastDays > 0)) return null;
+    var perDay = price / lastDays;
+    return { perDay: TV.r2(perDay), spent: TV.r2(perDay * (daysRunning || 0)) };
+  };
+  TV.daysLeft = function (dateStr, todayStr) {
+    var a = new Date(dateStr + 'T00:00:00'), b = new Date(todayStr + 'T00:00:00');
+    if (isNaN(a) || isNaN(b)) return null;
+    return Math.round((a - b) / 86400000);
+  };
+  TV.hmMonthTotal = function (entries, ym) {
+    var total = 0, byCat = {}, n = 0;
+    (entries || []).forEach(function (e) {
+      if (!e.d || e.d.slice(0, 7) !== ym) return;
+      var a = parseFloat(e.a) || 0; total += a; n++;
+      byCat[e.c || 'Other'] = (byCat[e.c || 'Other'] || 0) + a;
+    });
+    Object.keys(byCat).forEach(function (k) { byCat[k] = TV.r2(byCat[k]); });
+    return { total: TV.r2(total), byCat: byCat, n: n };
+  };
+  TV.moiTotals = function (entries) {
+    var given = 0, received = 0;
+    (entries || []).forEach(function (e) {
+      var a = parseFloat(e.a) || 0;
+      if (e.t === 'g') given += a; else received += a;
+    });
+    return { given: TV.r2(given), received: TV.r2(received), net: TV.r2(received - given) };
+  };
+  TV.grocTotal = function (items) {
+    var total = 0, open = 0;
+    (items || []).forEach(function (e) {
+      var v = parseFloat(e.p) || 0;
+      total += v; if (!e.done) open += v;
+    });
+    return { total: TV.r2(total), open: TV.r2(open) };
+  };
+
   function h(tag, attrs, text) {
     var e = document.createElement(tag);
     if (attrs) for (var k in attrs) { if (k === 'class') e.className = attrs[k]; else e.setAttribute(k, attrs[k]); }
@@ -3208,7 +3446,1174 @@
     }));
   }
 
+  /* ---------- HR & workers tools ---------- */
+  function fmtDateLong(iso) {
+    var d = TV.dateOnly(iso);
+    return d ? d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  }
+  function hm(mins) {
+    mins = Math.round(mins);
+    var h = Math.floor(mins / 60), m = mins % 60;
+    return h + ' h ' + ('0' + m).slice(-2) + ' min';
+  }
+  function wkPicker(defaults) {
+    var wrap = h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px' });
+    var names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], boxes = [];
+    names.forEach(function (n, i) {
+      var lab = h('label', { style: 'display:inline-flex;align-items:center;gap:4px;font-size:14px' });
+      var cb = h('input', { type: 'checkbox' });
+      cb.checked = (defaults || []).indexOf(i) >= 0;
+      lab.appendChild(cb); lab.appendChild(document.createTextNode(n));
+      wrap.appendChild(lab); boxes.push(cb);
+    });
+    wrap.getWeekend = function () { var r = []; boxes.forEach(function (cb, i) { if (cb.checked) r.push(i); }); return r; };
+    return wrap;
+  }
+  function tWorkingDays(box) {
+    var out = res(box);
+    var d1 = h('input', { type: 'date' }), d2 = h('input', { type: 'date' });
+    var wk = wkPicker([0, 6]);
+    box.appendChild(field('From date', d1)); box.appendChild(field('To date', d2));
+    box.appendChild(field('Weekend days (tick your weekly off days)', wk));
+    box.appendChild(btn('Count working days', function () {
+      if (!d1.value || !d2.value) { out.textContent = 'Please pick both dates.'; return; }
+      var c = TV.dayCounts(d1.value, d2.value, wk.getWeekend());
+      if (!c) { out.textContent = 'The To date must be on or after the From date.'; return; }
+      lines(out, ['Total calendar days: ' + c.total, 'Working days: ' + c.working, 'Weekend / weekly-off days: ' + c.weekendDays]);
+    }));
+    out.textContent = 'Counts both the first and the last day. UAE weekends are Saturday and Sunday for most offices — tick Friday instead if that is your weekly off.';
+  }
+  function tNoticePeriod(box) {
+    var out = res(box);
+    var nd = h('input', { type: 'date' });
+    var days = num({ placeholder: 'Notice period in days', step: '1', value: '30' });
+    var mode = h('select');
+    ['Day after the notice date (usual)', 'Including the notice date'].forEach(function (o) { mode.appendChild(h('option', null, o)); });
+    box.appendChild(field('Date notice is given / resignation accepted', nd));
+    box.appendChild(field('Notice period (days — 30 is common in the UAE)', days));
+    box.appendChild(field('How the days are counted', mode));
+    box.appendChild(btn('Find my last working day', function () {
+      var n = parseInt(days.value, 10);
+      if (!nd.value || !(n > 0)) { out.textContent = 'Pick the notice date and enter the notice period in days.'; return; }
+      var last = TV.addDays(nd.value, mode.selectedIndex === 0 ? n : n - 1);
+      var ls = ['Last working day: ' + fmtDateLong(last)];
+      var today = TV.isoOf(new Date());
+      var diff = Math.round((TV.dateOnly(last) - TV.dateOnly(today)) / 86400000);
+      if (diff > 0) ls.push('That is ' + diff + ' calendar days from today (' + Math.floor(diff / 7) + ' weeks and ' + (diff % 7) + ' days).');
+      else if (diff === 0) ls.push('That is today.');
+      else ls.push('That date has already passed.');
+      ls.push('This counts calendar days, the way most UAE contracts count a notice period. If your contract counts working days instead, use the Working Days Calculator. Always confirm the final date with your HR in writing.');
+      lines(out, ls);
+    }));
+  }
+  function tShiftHours(box) {
+    var out = res(box);
+    var st = h('input', { type: 'time' }), en = h('input', { type: 'time' });
+    var brk = num({ placeholder: 'Break minutes (e.g. 60)', step: '1', value: '60' });
+    var per = num({ placeholder: 'Shifts like this per week', step: '1', value: '6' });
+    var rate = num({ placeholder: 'Hourly rate (optional)', step: 'any' });
+    box.appendChild(field('Shift start', st)); box.appendChild(field('Shift end (next day is fine for night shifts)', en));
+    box.appendChild(field('Unpaid break (minutes)', brk)); box.appendChild(field('Shifts per week', per)); box.appendChild(field('Hourly rate (optional — for pay)', rate));
+    box.appendChild(btn('Calculate shift hours', function () {
+      var r = TV.shiftMinutes(st.value, en.value, brk.value);
+      if (!r) { out.textContent = 'Please set both the start and end times.'; return; }
+      var n = Math.max(1, parseInt(per.value, 10) || 1);
+      var ls = ['Time at work (before break): ' + hm(r.gross), 'Paid time per shift: ' + hm(r.net) + ' (' + r.hours + ' hours)', 'Paid time per week (' + n + ' shifts): ' + hm(r.net * n) + ' (' + Math.round(r.hours * n * 100) / 100 + ' hours)'];
+      var rt = parseFloat(rate.value);
+      if (rt > 0) ls.push('Pay per shift: ' + fmt(r.hours * rt) + ' · Pay per week: ' + fmt(r.hours * n * rt));
+      lines(out, ls);
+    }));
+  }
+  function tOvertime(box) {
+    var out = res(box);
+    var rate = num({ placeholder: 'Your hourly rate', step: 'any' });
+    var sal = num({ placeholder: 'Monthly salary (optional — fills the hourly rate)', step: 'any' });
+    box.appendChild(field('Hourly rate', rate));
+    box.appendChild(field('…or monthly salary (hourly = salary ÷ 30 days ÷ 8 hours, the usual UAE payroll basis)', sal));
+    box.appendChild(btn('Use monthly salary', function () {
+      var s = parseFloat(sal.value);
+      if (!(s > 0)) { out.textContent = 'Enter your monthly salary first.'; return; }
+      rate.value = Math.round(s / 240 * 100) / 100;
+      out.textContent = 'Hourly rate set to ' + rate.value + ' — now enter your overtime hours below and tap Calculate.';
+    }));
+    var defs = [
+      ['Normal overtime hours (weekday, after hours)', '1.25'],
+      ['Rest-day / weekend overtime hours', '1.5'],
+      ['Night overtime hours', '1.5']
+    ];
+    var rows = [];
+    defs.forEach(function (d) {
+      var hrs = num({ placeholder: 'Hours', step: 'any', value: '0' });
+      var mult = num({ placeholder: 'Multiplier', step: 'any', value: d[1] });
+      box.appendChild(field(d[0] + ' — hours', hrs));
+      box.appendChild(field(d[0] + ' — pay multiplier (editable)', mult));
+      rows.push({ hrs: hrs, mult: mult, label: d[0] });
+    });
+    var cHrs = num({ placeholder: 'Hours', step: 'any', value: '0' });
+    var cMult = num({ placeholder: 'Multiplier', step: 'any', value: '1' });
+    box.appendChild(field('Any other overtime — hours', cHrs));
+    box.appendChild(field('Any other overtime — pay multiplier (editable)', cMult));
+    rows.push({ hrs: cHrs, mult: cMult, label: 'Other overtime' });
+    box.appendChild(btn('Calculate overtime pay', function () {
+      var rt = parseFloat(rate.value);
+      if (!(rt > 0)) { out.textContent = 'Enter your hourly rate (or use the monthly salary button above).'; return; }
+      var data = rows.map(function (r) { return { hours: r.hrs.value, rate: rt, mult: r.mult.value, label: r.label }; });
+      var t = TV.overtime(data);
+      if (!t) { out.textContent = 'Enter at least one row of overtime hours.'; return; }
+      var ls = data.filter(function (r) { return (parseFloat(r.hours) || 0) > 0; }).map(function (r) {
+        return r.label + ': ' + (parseFloat(r.hours) || 0) + ' h × ' + rt + ' × ' + (parseFloat(r.mult) || 0) + ' = ' + fmt((parseFloat(r.hours) || 0) * rt * (parseFloat(r.mult) || 0));
+      });
+      ls.push('Total overtime: ' + t.hours + ' hours');
+      ls.push('Total overtime pay: ' + fmt(t.pay));
+      ls.push('The 1.25× and 1.5× multipliers are the usual UAE Labour Law rates for overtime and rest-day/night work. Your contract or company policy controls the final figure — edit the multipliers to match it.');
+      lines(out, ls);
+    }));
+  }
+  function tSalaryBreakdown(box) {
+    var out = res(box);
+    var m = num({ placeholder: 'Total monthly salary', step: 'any', value: '8000' });
+    var bp = num({ placeholder: 'Basic salary % of total', step: 'any', value: '60' });
+    box.appendChild(field('Total monthly salary (full package)', m));
+    box.appendChild(field('Basic salary share (%) — from your contract; 60% is common in the UAE', bp));
+    box.appendChild(btn('Break it down', function () {
+      var b = TV.salaryBreakdown(parseFloat(m.value), parseFloat(bp.value));
+      if (!b) { out.textContent = 'Enter a monthly salary and a basic share between 1 and 100%.'; return; }
+      lines(out, [
+        'Basic salary (monthly): ' + fmt(b.basic),
+        'Allowances (monthly): ' + fmt(b.allowances),
+        'Per year — total: ' + fmt(b.annualTotal) + ' · basic: ' + fmt(b.annualBasic),
+        'Per day (÷ 30) — total: ' + fmt(b.dailyTotal) + ' · basic: ' + fmt(b.dailyBasic),
+        'Per hour (÷ 30 days, 8 hrs) — total: ' + fmt(b.hourlyTotal) + ' · basic: ' + fmt(b.hourlyBasic),
+        'End-of-service gratuity in the UAE is calculated on the BASIC salary — that is why the basic share matters. Estimate yours with the UAE Gratuity Calculator (in this section).'
+      ]);
+    }));
+  }
+  function tLeaveBalance(box) {
+    var out = res(box);
+    var ent = num({ placeholder: 'Annual leave entitlement (days)', step: 'any', value: '30' });
+    var taken = num({ placeholder: 'Days already taken this year', step: 'any', value: '0' });
+    var carry = num({ placeholder: 'Days carried over from last year', step: 'any', value: '0' });
+    var months = num({ placeholder: 'Months completed this year (optional — for accrual)', step: 'any' });
+    box.appendChild(field('Annual leave entitlement (days — 30 is the UAE standard after one year)', ent));
+    box.appendChild(field('Leave days already taken', taken));
+    box.appendChild(field('Carried over from last year (days)', carry));
+    box.appendChild(field('Months of this leave year completed (optional)', months));
+    box.appendChild(btn('Check my balance', function () {
+      var e = parseFloat(ent.value), t = parseFloat(taken.value) || 0, c = parseFloat(carry.value) || 0;
+      if (!(e > 0)) { out.textContent = 'Enter your annual entitlement.'; return; }
+      var ls = ['Total available this year: ' + fmt(e + c) + ' days (' + fmt(e) + ' entitlement + ' + fmt(c) + ' carried over)', 'Already taken: ' + fmt(t) + ' days', 'Balance remaining: ' + fmt(e + c - t) + ' days'];
+      var mo = parseFloat(months.value);
+      if (mo > 0) {
+        var acc = Math.round(e * Math.min(mo, 12) / 12 * 100) / 100;
+        ls.push('Accrued by now (' + mo + ' months): ' + fmt(acc) + ' days' + (c ? ' + ' + fmt(c) + ' carried over' : '') + ' — usable balance if your company releases leave only as it accrues: ' + fmt(Math.max(0, acc + c - t)) + ' days');
+      }
+      ls.push('Rules differ by company — some let you use the full year\u2019s leave in advance, others only what you have accrued. Your HR policy decides.');
+      lines(out, ls);
+    }));
+  }
+  function tLeavePlanner(box) {
+    var out = res(box);
+    var bal = num({ placeholder: 'Your current leave balance (days)', step: 'any', value: '20' });
+    var d1 = h('input', { type: 'date' }), d2 = h('input', { type: 'date' });
+    var hol = num({ placeholder: 'Public holidays inside those dates', step: '1', value: '0' });
+    var wk = wkPicker([0, 6]);
+    box.appendChild(field('Current leave balance (days)', bal));
+    box.appendChild(field('Leave starts', d1)); box.appendChild(field('Leave ends (last day away)', d2));
+    box.appendChild(field('Public holidays that fall inside the trip (days)', hol));
+    box.appendChild(field('Weekend days (your weekly off days)', wk));
+    box.appendChild(btn('Plan this leave', function () {
+      if (!d1.value || !d2.value) { out.textContent = 'Pick the start and end dates.'; return; }
+      var c = TV.dayCounts(d1.value, d2.value, wk.getWeekend());
+      if (!c) { out.textContent = 'The end date must be on or after the start date.'; return; }
+      var hdays = Math.max(0, parseInt(hol.value, 10) || 0);
+      var need = Math.max(0, c.working - hdays);
+      var b = parseFloat(bal.value) || 0;
+      var ls = ['Calendar days away: ' + c.total, 'Weekly-off days inside: ' + c.weekendDays, 'Public holidays deducted: ' + hdays, 'Leave days needed from your balance: ' + need, 'Balance after this leave: ' + fmt(b - need) + ' days'];
+      if (need > b) ls.push('Careful: this trip needs ' + need + ' days but your balance is ' + fmt(b) + ' — the extra ' + fmt(need - b) + ' days would be unpaid leave unless your company agrees otherwise.');
+      lines(out, ls);
+    }));
+  }
+  function tPayslip(box) {
+    var out = res(box);
+    var comp = txt({ placeholder: 'e.g. Al Noor Trading LLC' });
+    var emp = txt({ placeholder: 'e.g. Priya Kumar' });
+    var desig = txt({ placeholder: 'e.g. Sales Executive' });
+    var month = h('input', { type: 'month' });
+    var basic = num({ placeholder: 'Basic salary', step: 'any', value: '0' });
+    function moneyRow(labelText, ph) { var n = num({ placeholder: ph || '0', step: 'any', value: '0' }); box.appendChild(field(labelText, n)); return n; }
+    box.appendChild(field('Company name', comp)); box.appendChild(field('Employee name', emp)); box.appendChild(field('Designation', desig)); box.appendChild(field('Payslip month', month));
+    box.appendChild(field('Basic salary', basic));
+    var hra = moneyRow('Housing allowance', '0'), tra = moneyRow('Transport allowance', '0'), oth = moneyRow('Other allowances', '0');
+    var otp = moneyRow('Overtime pay', '0'), bon = moneyRow('Bonus / other earnings', '0');
+    var ded1 = moneyRow('Deduction — unpaid leave / absence', '0'), ded2 = moneyRow('Deduction — loan / advance recovery', '0'), ded3 = moneyRow('Deduction — other', '0');
+    box.appendChild(btn('Create payslip', function () {
+      function v(x) { return parseFloat(x.value) || 0; }
+      var earn = [['Basic salary', v(basic)], ['Housing allowance', v(hra)], ['Transport allowance', v(tra)], ['Other allowances', v(oth)], ['Overtime pay', v(otp)], ['Bonus / other earnings', v(bon)]];
+      var ded = [['Unpaid leave / absence', v(ded1)], ['Loan / advance recovery', v(ded2)], ['Other deductions', v(ded3)]];
+      var gross = earn.reduce(function (s, r) { return s + r[1]; }, 0);
+      var td = ded.reduce(function (s, r) { return s + r[1]; }, 0);
+      out.innerHTML = '';
+      var wrap = h('div', { style: 'background:#fff;color:#111;padding:18px;border-radius:10px' });
+      wrap.appendChild(h('h3', { style: 'margin:0 0 2px;color:#111' }, comp.value.trim() || 'Company'));
+      wrap.appendChild(h('p', { style: 'margin:0 0 10px;color:#333' }, 'Payslip — ' + (month.value || '') + (emp.value.trim() ? ' · ' + emp.value.trim() : '') + (desig.value.trim() ? ' · ' + desig.value.trim() : '')));
+      var tbl = h('table', { style: 'width:100%;border-collapse:collapse;font-size:14px;color:#111' });
+      function row(a, b, bold) {
+        var tr = h('tr');
+        tr.appendChild(h('td', { style: 'padding:5px 6px;border-bottom:1px solid #ccc' + (bold ? ';font-weight:700' : '') }, a));
+        tr.appendChild(h('td', { style: 'padding:5px 6px;border-bottom:1px solid #ccc;text-align:right' + (bold ? ';font-weight:700' : '') }, fmt(b)));
+        tbl.appendChild(tr);
+      }
+      earn.forEach(function (r) { if (r[1]) row(r[0], r[1]); });
+      row('Gross pay', gross, true);
+      ded.forEach(function (r) { if (r[1]) row(r[0], -r[1]); });
+      row('Total deductions', td, true);
+      row('NET PAY', gross - td, true);
+      wrap.appendChild(tbl);
+      wrap.appendChild(h('p', { style: 'margin:10px 0 0;color:#333;font-size:12px' }, 'Generated with Gearqo. This payslip is a simple statement of the figures entered — check them against your payroll records.'));
+      out.appendChild(wrap);
+    }));
+    box.appendChild(btn('Print / Save as PDF', function () { window.print(); }));
+    out.textContent = 'Fill the boxes and tap Create payslip, then Print to save it as a PDF.';
+  }
+  function tOfferLetter(box) {
+    var out = res(box);
+    var comp = txt({ placeholder: 'e.g. Al Noor Trading LLC' });
+    var cand = txt({ placeholder: 'e.g. Priya Kumar' });
+    var title = txt({ placeholder: 'e.g. Sales Executive' });
+    var loc = txt({ placeholder: 'e.g. Dubai, UAE' });
+    var start = h('input', { type: 'date' });
+    var sal = num({ placeholder: 'Total monthly salary', step: 'any' });
+    var bp = num({ placeholder: 'Basic salary % of total', step: 'any', value: '60' });
+    var prob = num({ placeholder: 'Probation period (months)', step: '1', value: '6' });
+    var notice = num({ placeholder: 'Notice period (days)', step: '1', value: '30' });
+    var leave = num({ placeholder: 'Annual leave (days)', step: '1', value: '30' });
+    var hr = txt({ placeholder: 'e.g. Fatima Al Mansoori, HR Manager' });
+    box.appendChild(field('Company name', comp)); box.appendChild(field('Candidate name', cand)); box.appendChild(field('Job title', title));
+    box.appendChild(field('Work location', loc)); box.appendChild(field('Joining date', start));
+    box.appendChild(field('Total monthly salary', sal)); box.appendChild(field('Basic salary (% of total)', bp));
+    box.appendChild(field('Probation (months)', prob)); box.appendChild(field('Notice period (days)', notice)); box.appendChild(field('Annual leave (days)', leave));
+    box.appendChild(field('Signed by (name & title)', hr));
+    box.appendChild(btn('Create offer letter', function () {
+      var s = parseFloat(sal.value), p = parseFloat(bp.value);
+      if (!comp.value.trim() || !cand.value.trim() || !title.value.trim() || !(s > 0)) { out.textContent = 'Fill at least the company, candidate, job title and salary.'; return; }
+      var basic = Math.round(s * (p > 0 && p <= 100 ? p : 60) / 100 * 100) / 100;
+      var L = [];
+      L.push(comp.value.trim());
+      L.push('');
+      L.push('Date: ' + new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }));
+      L.push('');
+      L.push('Dear ' + cand.value.trim() + ',');
+      L.push('');
+      L.push('We are pleased to offer you the position of ' + title.value.trim() + (loc.value.trim() ? ' at our ' + loc.value.trim() + ' office' : '') + '. The main terms of your employment are:');
+      L.push('');
+      L.push('• Joining date: ' + (start.value ? fmtDateLong(start.value) : 'to be agreed'));
+      L.push('• Monthly salary: ' + fmt(s) + ' in total, made up of a basic salary of ' + fmt(basic) + ' and allowances of ' + fmt(Math.round((s - basic) * 100) / 100) + '.');
+      L.push('• Probation: ' + (parseInt(prob.value, 10) || 0) + ' months from the joining date.');
+      L.push('• Annual leave: ' + (parseInt(leave.value, 10) || 0) + ' days per year.');
+      L.push('• Notice period: ' + (parseInt(notice.value, 10) || 0) + ' days from either side, as per the UAE Labour Law and your employment contract.');
+      L.push('');
+      L.push('This offer is subject to the terms of the employment contract, which you will sign on or before your joining date, and to verification of your documents.');
+      L.push('');
+      L.push('Please sign and return a copy of this letter to confirm your acceptance. We look forward to welcoming you to the team.');
+      L.push('');
+      L.push('For ' + comp.value.trim());
+      L.push(hr.value.trim() || 'HR Department');
+      L.push('');
+      L.push('Accepted: ______________________   Date: ____________');
+      L.push(cand.value.trim());
+      out.innerHTML = '';
+      var ta = h('textarea', { rows: '24', style: 'width:100%' });
+      ta.value = L.join('\n');
+      out.appendChild(ta);
+      out.appendChild(h('p', null, 'This is a generated template, not a legal document — have your HR or legal adviser review it before issuing. You can edit the text above before printing.'));
+    }));
+    box.appendChild(btn('Print / Save as PDF', function () { window.print(); }));
+  }
+  function tAttendanceRegister(box) {
+    var out = res(box);
+    var KEY = 'gearqo-attendance-register-v1', state = { employees: [], marks: {} };
+    try { var raw = JSON.parse(localStorage.getItem(KEY) || 'null'); if (raw && Array.isArray(raw.employees) && raw.marks) state = raw; } catch (e) {}
+    function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+    var month = h('input', { type: 'month' }); month.value = new Date().toISOString().slice(0, 7);
+    var nameIn = txt({ placeholder: 'Employee name — e.g. Priya Kumar' });
+    box.appendChild(field('Register month', month));
+    box.appendChild(field('Add employee', nameIn));
+    box.appendChild(btn('Add employee', function () {
+      var n = nameIn.value.trim();
+      if (!n) { out.textContent = 'Type an employee name first.'; return; }
+      if (state.employees.indexOf(n) >= 0) { out.textContent = n + ' is already on the list.'; return; }
+      state.employees.push(n); save(); nameIn.value = ''; render();
+    }));
+    month.addEventListener('change', render);
+    var btnRow = h('div');
+    btnRow.appendChild(btn('Download CSV (this month)', function () {
+      var dim = daysInMonth(), head = ['Employee'];
+      for (var d = 1; d <= dim; d++) head.push(String(d));
+      head.push('Present', 'Absent', 'Leave', 'Half day', 'Weekly off', 'Attendance %');
+      var rows = [head.join(',')];
+      state.employees.forEach(function (emp) {
+        var r = ['"' + emp.replace(/"/g, '""') + '"'], ms = [];
+        for (var d2 = 1; d2 <= dim; d2++) { var mk = state.marks[key(emp, d2)] || ''; ms.push(mk); r.push(mk); }
+        var s = TV.attSummary(ms);
+        r.push(s.P, s.A, s.L, s.H, s.W, s.pct + '%');
+        rows.push(r.join(','));
+      });
+      download('data:text/csv;charset=utf-8,' + encodeURIComponent(rows.join('\n')), 'attendance-register-' + month.value + '.csv');
+    }));
+    btnRow.appendChild(btn('Clear this month\u2019s marks', function () {
+      if (!window.confirm('Remove all attendance marks for ' + month.value + '? Employee names stay.')) return;
+      Object.keys(state.marks).forEach(function (k) { if (k.split('|')[1].slice(0, 7) === month.value) delete state.marks[k]; });
+      save(); render();
+    }));
+    btnRow.appendChild(btn('Clear all data', function () {
+      if (!window.confirm('Delete ALL attendance data (employees and marks) from this browser?')) return;
+      state = { employees: [], marks: {} }; save(); render();
+    }));
+    box.appendChild(btnRow);
+    function daysInMonth() { var p = month.value.split('-'); return new Date(+p[0], +p[1], 0).getDate(); }
+    function key(emp, d) { return emp + '|' + month.value + '-' + ('0' + d).slice(-2); }
+    function render() {
+      out.innerHTML = '';
+      if (!state.employees.length) { out.textContent = 'Add your first employee above. The register is saved only in this browser on this device — nothing is uploaded, and clearing browser data deletes it, so download a CSV for your records.'; return; }
+      var dim = daysInMonth();
+      var wrap = h('div', { style: 'overflow-x:auto' });
+      var tbl = h('table', { style: 'border-collapse:collapse;font-size:12px;white-space:nowrap' });
+      var head = h('tr');
+      head.appendChild(h('th', { style: 'padding:4px 6px;border-bottom:2px solid #cfa14f;text-align:left' }, 'Employee'));
+      for (var d = 1; d <= dim; d++) head.appendChild(h('th', { style: 'padding:4px 2px;border-bottom:2px solid #cfa14f' }, String(d)));
+      head.appendChild(h('th', { style: 'padding:4px 6px;border-bottom:2px solid #cfa14f' }, 'Attendance'));
+      tbl.appendChild(head);
+      state.employees.forEach(function (emp) {
+        var tr = h('tr');
+        var nameTd = h('td', { style: 'padding:4px 6px;border-bottom:1px solid #333' });
+        nameTd.appendChild(document.createTextNode(emp + ' '));
+        var del = h('button', { 'class': 'btn', type: 'button', style: 'padding:1px 7px;font-size:11px' }, '✕');
+        del.addEventListener('click', function () {
+          if (!window.confirm('Remove ' + emp + ' and all their marks?')) return;
+          state.employees = state.employees.filter(function (e) { return e !== emp; });
+          Object.keys(state.marks).forEach(function (k) { if (k.split('|')[0] === emp) delete state.marks[k]; });
+          save(); render();
+        });
+        nameTd.appendChild(del);
+        tr.appendChild(nameTd);
+        var pctTd = h('td', { style: 'padding:4px 6px;border-bottom:1px solid #333;font-weight:700' }, '');
+        for (var dd = 1; dd <= dim; dd++) {
+          (function (day) {
+            var td = h('td', { style: 'padding:2px 1px;border-bottom:1px solid #333' });
+            var sel = h('select', { style: 'font-size:11px;padding:1px 0;max-width:44px' });
+            ['', 'P', 'A', 'L', 'H', 'W'].forEach(function (o) { sel.appendChild(h('option', { value: o }, o || '–')); });
+            sel.value = state.marks[key(emp, day)] || '';
+            sel.addEventListener('change', function () {
+              if (sel.value) state.marks[key(emp, day)] = sel.value; else delete state.marks[key(emp, day)];
+              save();
+              var ms = [];
+              for (var x = 1; x <= dim; x++) ms.push(state.marks[key(emp, x)] || '');
+              var s = TV.attSummary(ms.filter(function (v) { return v; }));
+              pctTd.textContent = s.marked ? s.pct + '% (P' + s.P + ' A' + s.A + ' L' + s.L + ' H' + s.H + ')' : '';
+            });
+            td.appendChild(sel); tr.appendChild(td);
+          })(dd);
+        }
+        var ms0 = [];
+        for (var x0 = 1; x0 <= dim; x0++) { var mv = state.marks[key(emp, x0)]; if (mv) ms0.push(mv); }
+        var s0 = TV.attSummary(ms0);
+        pctTd.textContent = s0.marked ? s0.pct + '% (P' + s0.P + ' A' + s0.A + ' L' + s0.L + ' H' + s0.H + ')' : '';
+        tr.appendChild(pctTd);
+        tbl.appendChild(tr);
+      });
+      wrap.appendChild(tbl);
+      out.appendChild(wrap);
+      out.appendChild(h('p', null, 'P = Present · A = Absent · L = Leave · H = Half day · W = Weekly off. Attendance % = Present ÷ (Present + Absent + Leave + Half day); weekly-off days are not counted. Saved only in this browser — download the CSV for your records.'));
+    }
+    render();
+  }
+
+  /* ---------- designer batch 2 — A-to-Z pass (2026-12-24) ---------- */
+  function tCmyk(box) {
+    var out = res(box);
+    var col = h('input', { type: 'color', value: '#d4af37' });
+    var hexIn = txt({ value: '#D4AF37' });
+    var rIn = num({ value: 212, min: 0, max: 255 }), gIn = num({ value: 175, min: 0, max: 255 }), bIn = num({ value: 55, min: 0, max: 255 });
+    var cIn = num({ value: 0, min: 0, max: 100 }), mIn = num({ value: 18, min: 0, max: 100 }), yIn = num({ value: 74, min: 0, max: 100 }), kIn = num({ value: 17, min: 0, max: 100 });
+    var prev = h('div', { style: 'height:110px;border-radius:14px;background:#d4af37;margin:8px 0' });
+    var syncing = false;
+    function clamp(v, mx) { v = parseInt(v, 10); if (isNaN(v)) v = 0; return Math.max(0, Math.min(mx, v)); }
+    function show(rgb, cmyk) {
+      var hex = rgbToHex(rgb[0], rgb[1], rgb[2]);
+      prev.style.background = hex;
+      out.textContent = 'HEX ' + hex.toUpperCase() + ' · RGB ' + rgb.join(', ') + ' · CMYK ' + cmyk.join(', ') + '. Note: screen CMYK is a close approximation — for exact brand colours, ask your printer for a printed proof.';
+    }
+    function fromRgb() {
+      if (syncing) return; syncing = true;
+      var rgb = [clamp(rIn.value, 255), clamp(gIn.value, 255), clamp(bIn.value, 255)];
+      var cmyk = TV.rgbToCmyk(rgb[0], rgb[1], rgb[2]);
+      cIn.value = cmyk[0]; mIn.value = cmyk[1]; yIn.value = cmyk[2]; kIn.value = cmyk[3];
+      hexIn.value = rgbToHex(rgb[0], rgb[1], rgb[2]).toUpperCase(); col.value = rgbToHex(rgb[0], rgb[1], rgb[2]);
+      show(rgb, cmyk); syncing = false;
+    }
+    function fromCmyk() {
+      if (syncing) return; syncing = true;
+      var cmyk = [clamp(cIn.value, 100), clamp(mIn.value, 100), clamp(yIn.value, 100), clamp(kIn.value, 100)];
+      var rgb = TV.cmykToRgb(cmyk[0], cmyk[1], cmyk[2], cmyk[3]);
+      rIn.value = rgb[0]; gIn.value = rgb[1]; bIn.value = rgb[2];
+      hexIn.value = rgbToHex(rgb[0], rgb[1], rgb[2]).toUpperCase(); col.value = rgbToHex(rgb[0], rgb[1], rgb[2]);
+      show(rgb, cmyk); syncing = false;
+    }
+    [rIn, gIn, bIn].forEach(function (i) { i.addEventListener('input', fromRgb); });
+    [cIn, mIn, yIn, kIn].forEach(function (i) { i.addEventListener('input', fromCmyk); });
+    col.addEventListener('input', function () { var rgb = hexToRgb(col.value); rIn.value = rgb[0]; gIn.value = rgb[1]; bIn.value = rgb[2]; fromRgb(); });
+    hexIn.addEventListener('change', function () {
+      var v = hexIn.value.trim().replace(/^#/, '');
+      if (/^[0-9a-fA-F]{6}$/.test(v)) { var rgb = hexToRgb('#' + v); rIn.value = rgb[0]; gIn.value = rgb[1]; bIn.value = rgb[2]; fromRgb(); }
+    });
+    var row1 = h('div', { 'class': 'row' }); row1.appendChild(field('Pick a colour', col)); row1.appendChild(field('HEX', hexIn));
+    box.appendChild(row1);
+    var row2 = h('div', { 'class': 'row' }); row2.appendChild(field('Red (0–255)', rIn)); row2.appendChild(field('Green (0–255)', gIn)); row2.appendChild(field('Blue (0–255)', bIn));
+    box.appendChild(row2);
+    var row3 = h('div', { 'class': 'row' }); row3.appendChild(field('Cyan %', cIn)); row3.appendChild(field('Magenta %', mIn)); row3.appendChild(field('Yellow %', yIn)); row3.appendChild(field('Black (K) %', kIn));
+    box.appendChild(row3);
+    box.appendChild(prev);
+    var brow = h('div');
+    brow.appendChild(btn('Copy HEX', function () { copyText(hexIn.value.toUpperCase(), out, 'HEX copied.'); }));
+    brow.appendChild(btn('Copy CMYK', function () { copyText('cmyk(' + [cIn.value, mIn.value, yIn.value, kIn.value].join(', ') + ')', out, 'CMYK copied.'); }));
+    box.appendChild(brow);
+    fromRgb();
+  }
+
+  function tPaper(box) {
+    var out = res(box);
+    var sel = h('select');
+    Object.keys(TV.PAPER).forEach(function (n) { sel.appendChild(h('option', { value: n }, n)); });
+    sel.value = 'A4';
+    var landC = h('input', { type: 'checkbox' });
+    var landL = h('label', { style: 'display:flex;gap:8px;align-items:center;margin:6px 0' }); landL.appendChild(landC); landL.appendChild(document.createTextNode('Landscape (swap width and height)'));
+    var prev = h('div', { style: 'background:#2b3446;border:2px solid #e9c883;border-radius:6px;margin:10px auto;transition:all .2s' });
+    var table = h('div', { style: 'font-size:16px;line-height:1.9' });
+    function run() {
+      var mm = TV.PAPER[sel.value], w = mm[0], hh = mm[1];
+      if (landC.checked) { var t = w; w = hh; hh = t; }
+      var inch = function (v) { return (v / 25.4).toFixed(2); };
+      var cm = function (v) { return (v / 10).toFixed(1); };
+      var px = function (v, dpi) { return Math.round(v / 25.4 * dpi); };
+      table.innerHTML = '';
+      [['Millimetres', w + ' × ' + hh + ' mm'], ['Centimetres', cm(w) + ' × ' + cm(hh) + ' cm'], ['Inches', inch(w) + ' × ' + inch(hh) + ' in'],
+       ['Pixels at 72 DPI (screen)', px(w, 72) + ' × ' + px(hh, 72) + ' px'], ['Pixels at 150 DPI', px(w, 150) + ' × ' + px(hh, 150) + ' px'], ['Pixels at 300 DPI (print)', px(w, 300) + ' × ' + px(hh, 300) + ' px']
+      ].forEach(function (r) {
+        var d = h('div', { style: 'display:flex;justify-content:space-between;border-bottom:1px solid #232a38;padding:2px 0' });
+        d.appendChild(h('span', { style: 'color:#9aa7ba' }, r[0])); d.appendChild(h('strong', null, r[1])); table.appendChild(d);
+      });
+      var mx = Math.max(w, hh), sc = 250 / mx;
+      prev.style.width = Math.round(w * sc) + 'px'; prev.style.height = Math.round(hh * sc) + 'px';
+      out.textContent = sel.value + (landC.checked ? ' landscape' : ' portrait') + ': ' + w + ' × ' + hh + ' mm. For print, export at the 300 DPI pixel size.';
+    }
+    sel.addEventListener('change', run); landC.addEventListener('change', run);
+    box.appendChild(field('Paper size', sel)); box.appendChild(landL); box.appendChild(prev); box.appendChild(table);
+    run();
+  }
+
+  function tPlaceholder(box) {
+    var out = res(box);
+    var wIn = num({ value: 800, min: 1, max: 4000 }), hIn = num({ value: 450, min: 1, max: 4000 });
+    var bg = h('input', { type: 'color', value: '#3a6ea5' }), fg = h('input', { type: 'color', value: '#ffffff' });
+    var label = txt({ placeholder: 'Text (leave blank to show the size)' });
+    var cv = h('canvas', { style: 'max-width:100%;border-radius:12px;margin-top:10px' });
+    function clamp(v) { v = parseInt(v, 10); if (isNaN(v)) v = 100; return Math.max(1, Math.min(4000, v)); }
+    function render() {
+      var w = clamp(wIn.value), hh = clamp(hIn.value);
+      cv.width = w; cv.height = hh;
+      var cx = cv.getContext('2d');
+      cx.fillStyle = bg.value; cx.fillRect(0, 0, w, hh);
+      cx.strokeStyle = fg.value; cx.globalAlpha = 0.35; cx.lineWidth = Math.max(2, Math.min(w, hh) / 60);
+      cx.strokeRect(cx.lineWidth, cx.lineWidth, w - 2 * cx.lineWidth, hh - 2 * cx.lineWidth);
+      cx.beginPath(); cx.moveTo(0, 0); cx.lineTo(w, hh); cx.moveTo(w, 0); cx.lineTo(0, hh); cx.stroke();
+      cx.globalAlpha = 1; cx.fillStyle = fg.value; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+      var t = label.value.trim() || (w + ' × ' + hh);
+      var fs = Math.max(10, Math.min(w, hh) / 6);
+      cx.font = '700 ' + fs + 'px Arial, sans-serif';
+      while (cx.measureText(t).width > w * 0.88 && fs > 8) { fs -= 2; cx.font = '700 ' + fs + 'px Arial, sans-serif'; }
+      cx.fillText(t, w / 2, hh / 2);
+    }
+    [wIn, hIn, label].forEach(function (i) { i.addEventListener('input', render); });
+    [bg, fg].forEach(function (i) { i.addEventListener('input', render); });
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Width (px)', wIn)); row.appendChild(field('Height (px)', hIn));
+    box.appendChild(row);
+    var row2 = h('div', { 'class': 'row' }); row2.appendChild(field('Background', bg)); row2.appendChild(field('Text / lines', fg)); row2.appendChild(field('Text', label));
+    box.appendChild(row2);
+    box.appendChild(cv);
+    box.appendChild(btn('Download PNG', function () {
+      render();
+      download(cv.toDataURL('image/png'), 'placeholder-' + cv.width + 'x' + cv.height + '.png');
+      out.textContent = 'Placeholder saved: ' + cv.width + ' × ' + cv.height + ' px PNG.';
+    }));
+    render();
+    out.textContent = 'Design your placeholder, then download it as a PNG at full size.';
+  }
+
+  function tImgBase64(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'image/*' });
+    var ta = area(6); ta.readOnly = true; ta.placeholder = 'The data URI appears here…';
+    var img = h('img', { style: 'max-width:100%;max-height:200px;border-radius:12px;display:none;margin-top:10px' });
+    var lastMime = '';
+    file.addEventListener('change', function () {
+      var f = file.files[0]; if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        var uri = String(rd.result || '');
+        ta.value = uri; lastMime = f.type || '';
+        img.src = uri; img.style.display = 'block';
+        out.textContent = f.name + ': file ' + TV.fmtBytes(f.size) + ' → data URI ' + TV.fmtBytes(uri.length) + ' (about a third bigger — that is normal for Base64). Paste it into an <img src>, a CSS background, or an email template.';
+      };
+      rd.readAsDataURL(f);
+    });
+    box.appendChild(field('Choose an image', file)); box.appendChild(img);
+    box.appendChild(field('Data URI (Base64)', ta));
+    var brow = h('div');
+    brow.appendChild(btn('Copy data URI', function () { if (!ta.value) { out.textContent = 'Choose an image first.'; return; } copyText(ta.value, out, 'Data URI copied — paste it where you need it.'); }));
+    brow.appendChild(btn('Download as .txt', function () { if (!ta.value) { out.textContent = 'Choose an image first.'; return; } download(URL.createObjectURL(new Blob([ta.value], { type: 'text/plain' })), 'image-base64.txt'); }));
+    box.appendChild(brow);
+    out.textContent = 'Your image is converted on your device only — nothing is uploaded.';
+  }
+
+  function tDuotone(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'image/*' });
+    var sh = h('input', { type: 'color', value: '#1d3557' }), hi = h('input', { type: 'color', value: '#f4e3b2' });
+    var cv = h('canvas', { style: 'max-width:100%;border-radius:12px;margin-top:10px;display:none' });
+    var img = new Image(), loaded = false;
+    function render() {
+      if (!loaded || !img.naturalWidth) return;
+      var maxD = 1600, scale = Math.min(1, maxD / Math.max(img.naturalWidth, img.naturalHeight));
+      cv.width = Math.max(1, Math.round(img.naturalWidth * scale)); cv.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      var cx = cv.getContext('2d');
+      cx.drawImage(img, 0, 0, cv.width, cv.height);
+      var id;
+      try { id = cx.getImageData(0, 0, cv.width, cv.height); } catch (e) { out.textContent = 'That image could not be read.'; return; }
+      var d = id.data, s = hexToRgb(sh.value), t2 = hexToRgb(hi.value), i, lum;
+      for (i = 0; i < d.length; i += 4) {
+        lum = (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+        d[i] = s[0] + (t2[0] - s[0]) * lum;
+        d[i + 1] = s[1] + (t2[1] - s[1]) * lum;
+        d[i + 2] = s[2] + (t2[2] - s[2]) * lum;
+      }
+      cx.putImageData(id, 0, 0);
+      cv.style.display = 'block';
+      out.textContent = 'Duotone ready — ' + cv.width + ' × ' + cv.height + ' px. Change the two colours to restyle it, or download the PNG.';
+    }
+    file.addEventListener('change', function () {
+      var f = file.files[0]; if (!f) return;
+      if (img.src) URL.revokeObjectURL(img.src);
+      loaded = false;
+      img.onload = function () { loaded = true; render(); };
+      img.src = URL.createObjectURL(f);
+    });
+    sh.addEventListener('input', render); hi.addEventListener('input', render);
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Shadow colour (dark parts)', sh)); row.appendChild(field('Highlight colour (bright parts)', hi));
+    box.appendChild(field('Choose a photo', file)); box.appendChild(row); box.appendChild(cv);
+    box.appendChild(btn('Download PNG', function () {
+      if (!loaded) { out.textContent = 'Choose a photo first.'; return; }
+      render();
+      download(cv.toDataURL('image/png'), 'duotone.png');
+    }));
+    out.textContent = 'Choose a photo — it is restyled on your device only, never uploaded.';
+  }
+
+  function tHarmonies(box) {
+    var out = res(box);
+    var col = h('input', { type: 'color', value: '#d4af37' });
+    var hexIn = txt({ value: '#D4AF37' });
+    var wrap = h('div');
+    function render() {
+      var hex = col.value;
+      wrap.innerHTML = '';
+      var H = TV.harmonies(hex);
+      Object.keys(H).forEach(function (name) {
+        wrap.appendChild(h('h4', { style: 'margin:14px 0 6px' }, name));
+        var row = h('div', { 'class': 'gq-swatches' });
+        H[name].forEach(function (hx) {
+          var d = swatchEl(hx);
+          d.addEventListener('click', function () { copyText(hx.toUpperCase(), out); });
+          row.appendChild(d);
+        });
+        wrap.appendChild(row);
+      });
+      out.textContent = 'Tap any colour to copy its HEX code.';
+    }
+    col.addEventListener('input', function () { hexIn.value = col.value.toUpperCase(); render(); });
+    hexIn.addEventListener('change', function () {
+      var v = hexIn.value.trim().replace(/^#/, '');
+      if (/^[0-9a-fA-F]{6}$/.test(v)) { col.value = '#' + v.toLowerCase(); render(); }
+    });
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Base colour', col)); row.appendChild(field('HEX', hexIn));
+    box.appendChild(row); box.appendChild(wrap);
+    render();
+  }
+
   /* ---------- dispatch ---------- */
+  /* ---------- everyday life + homemakers tools ---------- */
+  function hSel(pairs, val) {
+    var s = h('select');
+    pairs.forEach(function (p) { s.appendChild(h('option', { value: p[0] }, p[1])); });
+    if (val != null) s.value = val;
+    return s;
+  }
+  function hLoad(key, fb) { try { var v = JSON.parse(localStorage.getItem(key)); return v == null ? fb : v; } catch (e) { return fb; } }
+  function hSave(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) {} }
+  function hToday() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function hCSV(name, rows) {
+    var csv = rows.map(function (r) {
+      return r.map(function (c) { c = String(c == null ? '' : c); return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(',');
+    }).join('\n');
+    download(URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), name);
+  }
+  function hCopy(t, b) {
+    function done() { var o = b.textContent; b.textContent = 'Copied ✓'; setTimeout(function () { b.textContent = o; }, 1600); }
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).then(done, done); return; }
+    var ta = area(3); ta.value = t; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    ta.remove(); done();
+  }
+  function hFmtQ(n) { return (Math.round(n * 100) / 100).toLocaleString('en-US'); }
+
+  function tRecipeScaler(box) {
+    var from = num({ value: 4, min: 1, step: 'any' }), to = num({ value: 8, min: 1, step: 'any' });
+    var row0 = h('div', { 'class': 'row' });
+    row0.appendChild(field('Recipe serves (people)', from)); row0.appendChild(field('I want to serve (people)', to));
+    box.appendChild(row0);
+    var rowsBox = h('div'); box.appendChild(rowsBox);
+    var UNITS = ['cup', 'tbsp', 'tsp', 'g', 'kg', 'ml', 'l', 'piece', 'pinch'];
+    function addRow(q, u, n) {
+      var r = h('div', { 'class': 'row' });
+      var qi = num({ value: q, step: 'any', placeholder: 'Qty', style: 'max-width:110px' });
+      var us = hSel(UNITS.map(function (x) { return [x, x]; }), u);
+      var ni = txt({ value: n || '', placeholder: 'Ingredient name' });
+      var del = btn('✕', function () { r.remove(); upd(); });
+      [qi, us, ni].forEach(function (el) { el.addEventListener('input', upd); el.addEventListener('change', upd); });
+      r.appendChild(field('Qty', qi)); r.appendChild(field('Unit', us)); r.appendChild(field('Ingredient', ni)); r.appendChild(del);
+      rowsBox.appendChild(r);
+    }
+    addRow(2, 'cup', 'Flour'); addRow(1, 'tsp', 'Baking powder'); addRow(100, 'g', 'Butter');
+    box.appendChild(btn('＋ Add ingredient', function () { addRow('', 'g', ''); }));
+    var copyBtn = btn('Copy scaled recipe', function () { hCopy(lastText, copyBtn); });
+    box.appendChild(copyBtn);
+    var r = res(box), lastText = '';
+    function upd() {
+      var f = parseFloat(from.value), t = parseFloat(to.value);
+      r.innerHTML = '';
+      if (!(f > 0) || !(t > 0)) { r.textContent = 'Enter how many the recipe serves and how many you want to serve.'; lastText = ''; return; }
+      var factor = t / f, out = ['Recipe scaled from ' + f + ' to ' + t + ' servings (×' + hFmtQ(factor) + '):'];
+      rowsBox.querySelectorAll('.row').forEach(function (row) {
+        var ins = row.querySelectorAll('input,select');
+        var q = parseFloat(ins[0].value), name = (ins[2].value || '').trim();
+        if (!name && !(q > 0)) return;
+        var line = (q > 0 ? hFmtQ(q * factor) + ' ' + ins[1].value + ' ' : '') + name;
+        out.push(line);
+        r.appendChild(h('p', null, line));
+      });
+      if (out.length === 1) { r.textContent = 'Add at least one ingredient above.'; lastText = ''; return; }
+      lastText = out.join('\n');
+    }
+    [from, to].forEach(function (el) { el.addEventListener('input', upd); });
+    upd();
+  }
+
+  function tCookingConverter(box) {
+    var ingNames = Object.keys(TV.COOK_G);
+    var ing = hSel(ingNames.map(function (n) { return [n, n]; }), ingNames[0]);
+    var amt = num({ value: 1, min: 0, step: 'any' });
+    var UN = [['cup', 'Cups'], ['tbsp', 'Tablespoons (tbsp)'], ['tsp', 'Teaspoons (tsp)'], ['ml', 'Millilitres (ml)'], ['l', 'Litres (l)'], ['g', 'Grams (g)'], ['kg', 'Kilograms (kg)']];
+    var from = hSel(UN, 'cup'), to = hSel(UN, 'g');
+    var row = h('div', { 'class': 'row' });
+    row.appendChild(field('Ingredient', ing)); row.appendChild(field('Amount', amt));
+    var row2 = h('div', { 'class': 'row' });
+    row2.appendChild(field('From', from)); row2.appendChild(field('To', to));
+    box.appendChild(row); box.appendChild(row2);
+    box.appendChild(btn('⇄ Swap units', function () { var v = from.value; from.value = to.value; to.value = v; upd(); }));
+    var r = res(box);
+    function upd() {
+      var v = TV.cookConvert(ing.value, parseFloat(amt.value), from.value, to.value);
+      r.innerHTML = '';
+      if (v === null) { r.textContent = 'Enter an amount to convert.'; return; }
+      var big = h('div', { 'class': 'big' }, hFmtQ(v) + ' ' + to.value); r.appendChild(big);
+      r.appendChild(h('p', null, hFmtQ(parseFloat(amt.value) || 0) + ' ' + from.value + ' of ' + ing.value.toLowerCase() + ' ≈ ' + hFmtQ(v) + ' ' + to.value + ' · Reference: 1 cup ' + ing.value.toLowerCase() + ' ≈ ' + TV.COOK_G[ing.value] + ' g. Kitchen measures are standard approximations — close enough for home cooking.'));
+    }
+    [ing, amt, from, to].forEach(function (el) { el.addEventListener('input', upd); el.addEventListener('change', upd); });
+    upd();
+  }
+
+  function tBudgetPlanner(box) {
+    var inc = num({ placeholder: 'e.g. 60000', min: 0, step: 'any' });
+    box.appendChild(field('Monthly household income', inc));
+    var CATS = ['Rent / home loan', 'Groceries & kitchen', 'Milk, vegetables & fruits', 'Electricity, water & other bills', 'School & education', 'Transport & fuel', 'Medical', 'Chit fund / savings', 'Clothing & household items', 'Other expenses'];
+    var inputs = CATS.map(function (c) {
+      var i = num({ placeholder: '0', min: 0, step: 'any' });
+      box.appendChild(field(c, i));
+      i.addEventListener('input', upd);
+      return i;
+    });
+    var r = res(box);
+    function upd() {
+      var income = parseFloat(inc.value) || 0;
+      var amounts = inputs.map(function (i) { return parseFloat(i.value) || 0; });
+      var b = TV.budgetPlan(income, amounts);
+      r.innerHTML = '';
+      if (!b || income <= 0) { r.textContent = 'Enter the monthly income and your expenses to see the balance.'; return; }
+      var big = h('div', { 'class': 'big' }, 'Balance: ' + fmt(b.balance));
+      if (b.balance < 0) big.style.color = '#ef4444';
+      r.appendChild(big);
+      r.appendChild(h('p', null, 'Total expenses: ' + fmt(b.spent) + ' · You keep ' + b.savedPct + '% of the income.'));
+      CATS.forEach(function (c, i) {
+        if (amounts[i] > 0) r.appendChild(h('p', null, c + ' — ' + fmt(amounts[i]) + ' (' + TV.r2(amounts[i] / income * 100) + '% of income)'));
+      });
+      if (b.balance < 0) r.appendChild(h('p', null, 'Expenses are more than the income by ' + fmt(-b.balance) + '. The biggest categories above are the first places to trim.'));
+    }
+    inc.addEventListener('input', upd);
+    upd();
+  }
+
+  function tDailyExpenses(box) {
+    var KEY = 'gearqo-hm-expenses', list = hLoad(KEY, []), seq = list.length;
+    var dIn = h('input', { type: 'date', value: hToday() });
+    var item = txt({ placeholder: 'e.g. Milk 1 litre' });
+    var cat = hSel([['Milk', 'Milk'], ['Vegetables', 'Vegetables'], ['Groceries', 'Groceries'], ['Fruits', 'Fruits'], ['Meat & fish', 'Meat & fish'], ['Snacks', 'Snacks'], ['Household', 'Household items'], ['Other', 'Other']], 'Milk');
+    var amt = num({ placeholder: 'Amount', min: 0, step: 'any' });
+    var row = h('div', { 'class': 'row' });
+    row.appendChild(field('Date', dIn)); row.appendChild(field('Item', item)); row.appendChild(field('Category', cat)); row.appendChild(field('Amount', amt));
+    box.appendChild(row);
+    box.appendChild(btn('＋ Add expense', function () {
+      var a = parseFloat(amt.value);
+      if (!dIn.value || !(a > 0) || !item.value.trim()) { r.textContent = 'Enter the date, item and amount first.'; return; }
+      list.push({ id: Date.now() + '_' + (seq++), d: dIn.value, i: item.value.trim(), c: cat.value, a: a });
+      hSave(KEY, list); item.value = ''; amt.value = ''; render();
+    }));
+    var mon = h('input', { type: 'month', value: hToday().slice(0, 7) });
+    box.appendChild(field('View month', mon));
+    mon.addEventListener('change', render);
+    var listBox = h('div'); box.appendChild(listBox);
+    box.appendChild(btn('⬇ Export all as CSV', function () {
+      var rows = [['Date', 'Item', 'Category', 'Amount']];
+      list.slice().sort(function (a, b) { return a.d < b.d ? -1 : 1; }).forEach(function (e) { rows.push([e.d, e.i, e.c, e.a]); });
+      hCSV('household-expenses.csv', rows);
+    }));
+    var r = res(box);
+    function render() {
+      var ym = mon.value || hToday().slice(0, 7);
+      listBox.innerHTML = '';
+      var monthEntries = list.filter(function (e) { return e.d && e.d.slice(0, 7) === ym; })
+        .sort(function (a, b) { return a.d < b.d ? 1 : -1; });
+      if (!monthEntries.length) listBox.appendChild(h('p', null, 'No expenses recorded for this month yet.'));
+      monthEntries.forEach(function (e) {
+        var xr = h('div', { 'class': 'xr' });
+        xr.appendChild(h('span', { 'class': 'xg' }, e.d.slice(8) + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][parseInt(e.d.slice(5, 7), 10) - 1] + ' · ' + e.i + ' · ' + e.c + ' — ' + fmt(e.a)));
+        xr.appendChild(btn2('✕', function () { list = list.filter(function (x) { return x.id !== e.id; }); hSave(KEY, list); render(); }));
+        listBox.appendChild(xr);
+      });
+      var t = TV.hmMonthTotal(list, ym);
+      r.innerHTML = '';
+      r.appendChild(h('div', { 'class': 'big' }, 'Month total: ' + fmt(t.total)));
+      r.appendChild(h('p', null, t.n + ' entries this month.'));
+      Object.keys(t.byCat).sort(function (a, b) { return t.byCat[b] - t.byCat[a]; }).forEach(function (k) {
+        r.appendChild(h('p', null, k + ' — ' + fmt(t.byCat[k])));
+      });
+    }
+    function btn2(label, fn) { var b = h('button', { 'class': 'xdel', type: 'button' }, label); b.addEventListener('click', fn); return b; }
+    render();
+  }
+
+  function tGroceryList(box) {
+    var KEY = 'gearqo-grocery', items = hLoad(KEY, []), seq = items.length;
+    var name = txt({ placeholder: 'e.g. Rice' });
+    var qty = txt({ placeholder: 'e.g. 5 kg' });
+    var price = num({ placeholder: 'Est. price', min: 0, step: 'any' });
+    var row = h('div', { 'class': 'row' });
+    row.appendChild(field('Item', name)); row.appendChild(field('Quantity', qty)); row.appendChild(field('Estimated price', price));
+    box.appendChild(row);
+    box.appendChild(btn('＋ Add to list', function () {
+      if (!name.value.trim()) { r.textContent = 'Type the item name first.'; return; }
+      items.push({ id: Date.now() + '_' + (seq++), n: name.value.trim(), q: qty.value.trim(), p: parseFloat(price.value) || 0, done: false });
+      hSave(KEY, items); name.value = ''; qty.value = ''; price.value = ''; render();
+    }));
+    var listBox = h('div'); box.appendChild(listBox);
+    var brow = h('div');
+    var copyB = btn('Copy list', function () {
+      var t = 'Grocery list:\n' + items.map(function (e) { return (e.done ? '✓ ' : '• ') + e.n + (e.q ? ' — ' + e.q : '') + (e.p ? ' — ' + fmt(e.p) : ''); }).join('\n');
+      hCopy(t, copyB);
+    });
+    brow.appendChild(copyB);
+    brow.appendChild(btn('🖨 Print list', function () { window.print(); }));
+    brow.appendChild(btn('Clear ticked items', function () { items = items.filter(function (e) { return !e.done; }); hSave(KEY, items); render(); }));
+    box.appendChild(brow);
+    var r = res(box);
+    function render() {
+      listBox.innerHTML = '';
+      if (!items.length) listBox.appendChild(h('p', null, 'Your list is empty — add the first item above.'));
+      items.forEach(function (e) {
+        var xr = h('div', { 'class': 'xr' + (e.done ? ' done' : '') });
+        var cb = h('input', { type: 'checkbox' }); cb.checked = !!e.done;
+        cb.addEventListener('change', function () { e.done = cb.checked; hSave(KEY, items); render(); });
+        xr.appendChild(cb);
+        xr.appendChild(h('span', { 'class': 'xg' }, e.n + (e.q ? ' — ' + e.q : '') + (e.p ? ' — ' + fmt(e.p) : '')));
+        var del = h('button', { 'class': 'xdel', type: 'button' }, '✕');
+        del.addEventListener('click', function () { items = items.filter(function (x) { return x.id !== e.id; }); hSave(KEY, items); render(); });
+        xr.appendChild(del);
+        listBox.appendChild(xr);
+      });
+      var t = TV.grocTotal(items);
+      r.innerHTML = '';
+      r.appendChild(h('div', { 'class': 'big' }, 'Estimated total: ' + fmt(t.total)));
+      r.appendChild(h('p', null, 'Still to buy: ' + fmt(t.open) + ' · ' + items.length + ' items on the list. Prices are your estimates — the shop bill may differ a little.'));
+    }
+    render();
+  }
+
+  function tElecBill(box) {
+    var units = num({ placeholder: 'e.g. 250', min: 0, step: 'any' });
+    var fixed = num({ value: 0, min: 0, step: 'any' });
+    var row0 = h('div', { 'class': 'row' });
+    row0.appendChild(field('Units used (kWh) — from your bill', units)); row0.appendChild(field('Fixed charges (if any)', fixed));
+    box.appendChild(row0);
+    box.appendChild(h('p', null, 'Tariff slabs — example rates below. Slab rates differ by state and electricity board, so change them to match your own bill.'));
+    var slabsBox = h('div'); box.appendChild(slabsBox);
+    function addSlab(upTo, rate) {
+      var r = h('div', { 'class': 'row' });
+      var u = num({ value: upTo, placeholder: 'Up to units (blank = rest)', min: 0, step: 'any' });
+      var rt = num({ value: rate, placeholder: 'Rate per unit', min: 0, step: 'any' });
+      var del = btn('✕', function () { r.remove(); upd(); });
+      [u, rt].forEach(function (el) { el.addEventListener('input', upd); });
+      r.appendChild(field('Slab up to', u)); r.appendChild(field('Rate per unit', rt)); r.appendChild(del);
+      slabsBox.appendChild(r);
+    }
+    addSlab(100, 3); addSlab(300, 5); addSlab('', 7);
+    box.appendChild(btn('＋ Add slab', function () { addSlab('', ''); }));
+    var r = res(box);
+    function upd() {
+      var slabs = [];
+      slabsBox.querySelectorAll('.row').forEach(function (row) {
+        var ins = row.querySelectorAll('input');
+        var rate = parseFloat(ins[1].value);
+        if (!(rate >= 0)) return;
+        slabs.push({ upTo: ins[0].value === '' ? 0 : parseFloat(ins[0].value), rate: rate });
+      });
+      slabs.sort(function (a, b) { return (a.upTo || Infinity) - (b.upTo || Infinity); });
+      var b = TV.elecBill(parseFloat(units.value), slabs, parseFloat(fixed.value) || 0);
+      r.innerHTML = '';
+      if (!b) { r.textContent = 'Enter the units used and at least one slab rate.'; return; }
+      var prev = 0;
+      b.parts.forEach(function (p, i) {
+        var label = slabs[i].upTo > 0 ? ('Units ' + (prev + 1) + '–' + slabs[i].upTo) : ('Units above ' + prev);
+        if (p.units > 0) r.appendChild(h('p', null, label + ': ' + hFmtQ(p.units) + ' × ' + p.rate + ' = ' + fmt(p.cost)));
+        prev = slabs[i].upTo > 0 ? slabs[i].upTo : prev;
+      });
+      if (b.fixed > 0) r.appendChild(h('p', null, 'Fixed charges: ' + fmt(b.fixed)));
+      r.appendChild(h('div', { 'class': 'big' }, 'Bill estimate: ' + fmt(b.total)));
+      r.appendChild(h('p', null, 'Estimate only — duty, surcharge and subsidies on a real bill can change the final amount.'));
+    }
+    [units, fixed].forEach(function (el) { el.addEventListener('input', upd); });
+    upd();
+  }
+
+  function tChitFund(box) {
+    var val = num({ value: 100000, min: 0, step: 'any' }), months = num({ value: 20, min: 1, step: '1' });
+    var comm = num({ value: 5, min: 0, step: 'any' }), div = num({ value: 0, min: 0, step: 'any' }), disc = num({ value: 0, min: 0, step: 'any' });
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Total chit value', val)); row.appendChild(field('Months (= members)', months)); box.appendChild(row);
+    var row2 = h('div', { 'class': 'row' }); row2.appendChild(field('Organiser commission % (usually 5)', comm)); row2.appendChild(field('Average monthly dividend you expect (optional)', div)); box.appendChild(row2);
+    box.appendChild(field('Expected discount % in the month you take the prize (optional)', disc));
+    var r = res(box);
+    function upd() {
+      var c = TV.chit(parseFloat(val.value), parseFloat(months.value), parseFloat(comm.value), parseFloat(div.value), parseFloat(disc.value));
+      r.innerHTML = '';
+      if (!c) { r.textContent = 'Enter the chit value and the number of months.'; return; }
+      r.appendChild(h('div', { 'class': 'big' }, 'Monthly payment: ' + fmt(c.monthly)));
+      r.appendChild(h('p', null, 'Total you pay over the full term: ' + fmt(c.totalPaid)));
+      r.appendChild(h('p', null, 'Organiser commission (estimate): ' + fmt(c.commission)));
+      if (c.estDividends > 0) r.appendChild(h('p', null, 'Estimated total dividends over the term: ' + fmt(c.estDividends) + ' — dividends change with every auction, so treat this as a rough guide.'));
+      if (parseFloat(disc.value) > 0) r.appendChild(h('p', null, 'If you take the prize at that discount, you receive about ' + fmt(c.prizeEst) + ' (estimate).'));
+      r.appendChild(h('p', null, 'All figures are estimates. In a real chit fund the monthly dividend and the prize discount depend on each month\u2019s auction. Join only registered chit funds.'));
+    }
+    [val, months, comm, div, disc].forEach(function (el) { el.addEventListener('input', upd); });
+    upd();
+  }
+
+  function tMoiRecord(box) {
+    var KEY = 'gearqo-moi', list = hLoad(KEY, []), seq = list.length;
+    var dIn = h('input', { type: 'date', value: hToday() });
+    var ev = txt({ placeholder: 'e.g. Housewarming, Wedding' });
+    var person = txt({ placeholder: 'e.g. Kumar uncle' });
+    var type = hSel([['r', 'Received'], ['g', 'Given']], 'r');
+    var amt = num({ placeholder: 'Amount (if cash)', min: 0, step: 'any' });
+    var gift = txt({ placeholder: 'Gift (if not cash) — e.g. Silk saree' });
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Date', dIn)); row.appendChild(field('Function / event', ev)); row.appendChild(field('Person', person)); box.appendChild(row);
+    var row2 = h('div', { 'class': 'row' }); row2.appendChild(field('Received or given?', type)); row2.appendChild(field('Amount', amt)); row2.appendChild(field('Gift item', gift)); box.appendChild(row2);
+    box.appendChild(btn('＋ Add record', function () {
+      if (!person.value.trim()) { r.textContent = 'Enter the person\u2019s name first.'; return; }
+      list.push({ id: Date.now() + '_' + (seq++), d: dIn.value || hToday(), e: ev.value.trim(), p: person.value.trim(), t: type.value, a: parseFloat(amt.value) || 0, g: gift.value.trim() });
+      hSave(KEY, list); person.value = ''; amt.value = ''; gift.value = ''; render();
+    }));
+    var search = txt({ placeholder: 'Search by name or function…' });
+    box.appendChild(field('Search records', search));
+    search.addEventListener('input', render);
+    var listBox = h('div'); box.appendChild(listBox);
+    var r = res(box);
+    function render() {
+      var q = (search.value || '').trim().toLowerCase();
+      listBox.innerHTML = '';
+      var shown = list.filter(function (e) { return !q || e.p.toLowerCase().indexOf(q) > -1 || (e.e || '').toLowerCase().indexOf(q) > -1; })
+        .sort(function (a, b) { return a.d < b.d ? 1 : -1; });
+      if (!shown.length) listBox.appendChild(h('p', null, list.length ? 'No records match your search.' : 'No records yet — add the first one above.'));
+      shown.forEach(function (e) {
+        var xr = h('div', { 'class': 'xr' });
+        var when = e.d ? new Date(e.d + 'T00:00:00').toLocaleDateString('en-GB') : '';
+        xr.appendChild(h('span', { 'class': 'xg' }, when + ' · ' + e.p + (e.e ? ' · ' + e.e : '') + ' · ' + (e.t === 'g' ? 'Given' : 'Received') + (e.a ? ' · ' + fmt(e.a) : '') + (e.g ? ' · ' + e.g : '')));
+        var del = h('button', { 'class': 'xdel', type: 'button' }, '✕');
+        del.addEventListener('click', function () { list = list.filter(function (x) { return x.id !== e.id; }); hSave(KEY, list); render(); });
+        xr.appendChild(del);
+        listBox.appendChild(xr);
+      });
+      var t = TV.moiTotals(list);
+      r.innerHTML = '';
+      r.appendChild(h('div', { 'class': 'big' }, 'Received: ' + fmt(t.received) + ' · Given: ' + fmt(t.given)));
+      r.appendChild(h('p', null, 'Net: ' + fmt(t.net) + ' · ' + list.length + ' records saved in this browser only — nothing leaves your phone.'));
+    }
+    render();
+  }
+
+  function tSchoolFees(box) {
+    var KEY = 'gearqo-fees', list = hLoad(KEY, []), seq = list.length;
+    var title = txt({ placeholder: 'e.g. Term 2 fees — Divya' });
+    var amt = num({ placeholder: 'Amount', min: 0, step: 'any' });
+    var due = h('input', { type: 'date' });
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('What is due', title)); row.appendChild(field('Amount', amt)); row.appendChild(field('Due date', due)); box.appendChild(row);
+    box.appendChild(btn('＋ Add reminder', function () {
+      if (!title.value.trim() || !due.value) { r.textContent = 'Enter what is due and its date first.'; return; }
+      list.push({ id: Date.now() + '_' + (seq++), t: title.value.trim(), a: parseFloat(amt.value) || 0, d: due.value, paid: false });
+      hSave(KEY, list); title.value = ''; amt.value = ''; render();
+    }));
+    var listBox = h('div'); box.appendChild(listBox);
+    var r = res(box);
+    function render() {
+      listBox.innerHTML = '';
+      var today = hToday();
+      var sorted = list.slice().sort(function (a, b) { return (a.paid - b.paid) || (a.d < b.d ? -1 : 1); });
+      if (!sorted.length) listBox.appendChild(h('p', null, 'No reminders yet — add school fees or any bill due date above.'));
+      var dueTotal = 0, dueCount = 0;
+      sorted.forEach(function (e) {
+        if (!e.paid) { dueTotal += e.a; dueCount++; }
+        var dl = TV.daysLeft(e.d, today);
+        var badge = e.paid ? 'Paid ✓' : dl < 0 ? 'Overdue by ' + (-dl) + 'd' : dl === 0 ? 'Due today' : 'Due in ' + dl + 'd';
+        var cls = e.paid ? 'badge ok' : dl < 0 ? 'badge bad' : dl <= 7 ? 'badge warn' : 'badge ok';
+        var xr = h('div', { 'class': 'xr' + (e.paid ? ' done' : '') });
+        var cb = h('input', { type: 'checkbox' }); cb.checked = !!e.paid;
+        cb.addEventListener('change', function () { e.paid = cb.checked; hSave(KEY, list); render(); });
+        xr.appendChild(cb);
+        xr.appendChild(h('span', { 'class': 'xg' }, e.t + (e.a ? ' — ' + fmt(e.a) : '') + ' · due ' + new Date(e.d + 'T00:00:00').toLocaleDateString('en-GB')));
+        xr.appendChild(h('span', { 'class': cls }, badge));
+        var del = h('button', { 'class': 'xdel', type: 'button' }, '✕');
+        del.addEventListener('click', function () { list = list.filter(function (x) { return x.id !== e.id; }); hSave(KEY, list); render(); });
+        xr.appendChild(del);
+        listBox.appendChild(xr);
+      });
+      r.innerHTML = '';
+      r.appendChild(h('div', { 'class': 'big' }, 'Still to pay: ' + fmt(dueTotal)));
+      r.appendChild(h('p', null, dueCount + ' unpaid item(s). Reminders are saved in this browser only.'));
+    }
+    render();
+  }
+
+  function tLpgTracker(box) {
+    var price = num({ value: 950, min: 0, step: 'any' });
+    var lastDays = num({ value: 45, min: 1, step: '1' });
+    var booked = h('input', { type: 'date', value: hToday() });
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Cylinder price', price)); row.appendChild(field('Last cylinder lasted (days)', lastDays)); row.appendChild(field('This cylinder booked on', booked)); box.appendChild(row);
+    var r = res(box);
+    function upd() {
+      var daysRunning = booked.value ? TV.daysLeft(hToday(), booked.value) : null;
+      var l = TV.lpg(parseFloat(price.value), parseFloat(lastDays.value), Math.max(0, daysRunning || 0));
+      r.innerHTML = '';
+      if (!l || daysRunning === null || daysRunning < 0) { r.textContent = 'Enter the price, how long the last cylinder lasted, and the booking date.'; return; }
+      var finish = new Date(booked.value + 'T00:00:00'); finish.setDate(finish.getDate() + (parseFloat(lastDays.value) || 0));
+      r.appendChild(h('div', { 'class': 'big' }, 'Cost per day: ' + fmt(l.perDay)));
+      r.appendChild(h('p', null, 'This cylinder has been running ' + daysRunning + ' day(s) — about ' + fmt(l.spent) + ' worth used so far.'));
+      r.appendChild(h('p', null, 'If it lasts like the last one, expect to rebook around ' + finish.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + '.'));
+    }
+    [price, lastDays, booked].forEach(function (el) { el.addEventListener('input', upd); el.addEventListener('change', upd); });
+    upd();
+  }
+
+  function tBillSplitter(box) {
+    var total = num({ placeholder: 'e.g. 1200', min: 0, step: 'any' });
+    var tip = num({ value: 10, min: 0, step: 'any' });
+    var people = num({ value: 4, min: 1, step: '1' });
+    var row = h('div', { 'class': 'row' });
+    row.appendChild(field('Total bill', total)); row.appendChild(field('Tip %', tip)); row.appendChild(field('People sharing', people));
+    box.appendChild(row);
+    var r = res(box);
+    function upd() {
+      var b = TV.billSplit(parseFloat(total.value), parseFloat(tip.value), parseInt(people.value, 10));
+      r.innerHTML = '';
+      if (!b) { r.textContent = 'Enter the bill total and how many people are sharing.'; return; }
+      r.appendChild(h('div', { 'class': 'big' }, 'Each pays: ' + fmt(b.per)));
+      r.appendChild(h('p', null, 'Bill ' + fmt(parseFloat(total.value) || 0) + ' + tip ' + fmt(b.tip) + ' = ' + fmt(b.grand) + ' split between ' + people.value + ' people.'));
+    }
+    [total, tip, people].forEach(function (el) { el.addEventListener('input', upd); });
+    upd();
+  }
+
+  function tFuelCost(box) {
+    var sys = hSel([['km', 'Kilometres — mileage in km per litre'], ['mi', 'Miles — mileage in miles per gallon']], 'km');
+    var dist = num({ placeholder: 'e.g. 300', min: 0, step: 'any' });
+    var eff = num({ placeholder: 'e.g. 15', min: 0, step: 'any' });
+    var price = num({ placeholder: 'e.g. 100', min: 0, step: 'any' });
+    box.appendChild(field('Units', sys));
+    var row = h('div', { 'class': 'row' });
+    row.appendChild(field('Trip distance', dist)); row.appendChild(field('Vehicle mileage (distance per fuel unit)', eff)); row.appendChild(field('Fuel price (per litre / gallon)', price));
+    box.appendChild(row);
+    var r = res(box);
+    function upd() {
+      var f = TV.fuelTrip(parseFloat(dist.value), parseFloat(eff.value), parseFloat(price.value));
+      r.innerHTML = '';
+      if (!f) { r.textContent = 'Enter the distance, your vehicle\u2019s mileage and the fuel price.'; return; }
+      var fu = sys.value === 'km' ? 'litres' : 'gallons', du = sys.value === 'km' ? 'km' : 'mile';
+      r.appendChild(h('div', { 'class': 'big' }, 'Trip cost: ' + fmt(f.cost)));
+      r.appendChild(h('p', null, 'Fuel needed: ' + hFmtQ(f.fuel) + ' ' + fu + ' · Running cost: ' + hFmtQ(f.perDist) + ' per ' + du + '.'));
+    }
+    [sys, dist, eff, price].forEach(function (el) { el.addEventListener('input', upd); el.addEventListener('change', upd); });
+    upd();
+  }
+
+  function tLandConverter(box) {
+    var val = num({ value: 1, min: 0, step: 'any' });
+    var unit = hSel([['sqft', 'Square feet'], ['sqm', 'Square metres'], ['sqyd', 'Square yards'], ['cent', 'Cent'], ['gunta', 'Gunta'], ['acre', 'Acre'], ['hectare', 'Hectare']], 'acre');
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Area', val)); row.appendChild(field('Unit', unit)); box.appendChild(row);
+    var r = res(box);
+    var NAMES = { sqft: 'Square feet', sqm: 'Square metres', sqyd: 'Square yards', cent: 'Cents', gunta: 'Guntas', acre: 'Acres', hectare: 'Hectares' };
+    function upd() {
+      var o = TV.landConvert(parseFloat(val.value), unit.value);
+      r.innerHTML = '';
+      if (!o) { r.textContent = 'Enter the area to convert.'; return; }
+      Object.keys(NAMES).forEach(function (k) {
+        r.appendChild(h('p', null, NAMES[k] + ': ' + (Math.round(o[k] * 10000) / 10000).toLocaleString('en-US')));
+      });
+      r.appendChild(h('p', null, '1 acre = 100 cents = 43,560 sq ft · 1 cent = 435.6 sq ft · 1 gunta = 1,089 sq ft. Land records can use local variations — verify important deals with official documents.'));
+    }
+    [val, unit].forEach(function (el) { el.addEventListener('input', upd); el.addEventListener('change', upd); });
+    upd();
+  }
+
+  function tRentAffordability(box) {
+    var inc = num({ placeholder: 'e.g. 50000', min: 0, step: 'any' });
+    var rent = num({ placeholder: 'Optional — the rent you are considering', min: 0, step: 'any' });
+    box.appendChild(field('Monthly income (after tax)', inc));
+    box.appendChild(field('Rent you pay / are considering (optional)', rent));
+    var r = res(box);
+    function upd() {
+      var g = TV.rentGuide(parseFloat(inc.value));
+      r.innerHTML = '';
+      if (!g) { r.textContent = 'Enter your monthly income.'; return; }
+      r.appendChild(h('div', { 'class': 'big' }, 'Comfortable rent: up to ' + fmt(g.p30)));
+      r.appendChild(h('p', null, 'Careful budget (25% of income): ' + fmt(g.p25) + ' · Common guideline (30%): ' + fmt(g.p30) + ' · Stretch limit (40%): ' + fmt(g.p40)));
+      var rv = parseFloat(rent.value);
+      if (rv > 0) {
+        var pct = TV.r2(rv / parseFloat(inc.value) * 100);
+        var verdict = pct <= 30 ? 'That rent sits inside the comfortable 30% guideline.' : pct <= 40 ? 'That rent is a stretch — possible, but savings will be tight.' : 'That rent is over 40% of income — most budgets find this hard to sustain.';
+        r.appendChild(h('p', null, 'Your rent is ' + pct + '% of your income. ' + verdict));
+      }
+      r.appendChild(h('p', null, 'The 30% figure is a common budgeting guideline, not financial advice — your other costs matter too.'));
+    }
+    [inc, rent].forEach(function (el) { el.addEventListener('input', upd); });
+    upd();
+  }
+
+  function tElecCost(box) {
+    var APPL = [['1500', 'Air conditioner (about 1.5 ton)'], ['2000', 'Water heater / geyser'], ['1200', 'Microwave oven'], ['1000', 'Iron'], ['500', 'Washing machine'], ['150', 'Refrigerator'], ['100', 'Television'], ['75', 'Ceiling fan'], ['9', 'LED bulb'], ['0', 'Custom — type the watts myself']];
+    var appl = hSel(APPL, '1500');
+    var watts = num({ value: 1500, min: 0, step: 'any' });
+    var hours = num({ value: 8, min: 0, step: 'any' });
+    var days = num({ value: 30, min: 0, step: 'any' });
+    var rate = num({ value: 6, min: 0, step: 'any' });
+    box.appendChild(field('Appliance', appl));
+    appl.addEventListener('change', function () { if (appl.value !== '0') { watts.value = appl.value; upd(); } });
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Power (watts)', watts)); row.appendChild(field('Hours used per day', hours)); box.appendChild(row);
+    var row2 = h('div', { 'class': 'row' }); row2.appendChild(field('Days per month', days)); row2.appendChild(field('Electricity rate (per unit / kWh)', rate)); box.appendChild(row2);
+    var r = res(box);
+    function upd() {
+      var c = TV.applianceCost(parseFloat(watts.value), parseFloat(hours.value), parseFloat(days.value), parseFloat(rate.value));
+      r.innerHTML = '';
+      if (!c) { r.textContent = 'Enter the watts, hours and rate.'; return; }
+      r.appendChild(h('div', { 'class': 'big' }, 'Cost: ' + fmt(c.cost) + ' / month'));
+      r.appendChild(h('p', null, 'Uses ' + hFmtQ(c.units) + ' units (kWh) in ' + days.value + ' days — about ' + fmt(c.perDay) + ' per day. Check the watt rating on the appliance label for a closer figure.'));
+    }
+    [watts, hours, days, rate].forEach(function (el) { el.addEventListener('input', upd); });
+    upd();
+  }
+
+  function tMarks(box) {
+    var rowsBox = h('div'); box.appendChild(rowsBox);
+    function addRow(name, obt, max) {
+      var r = h('div', { 'class': 'row' });
+      var ni = txt({ value: name || '', placeholder: 'Subject' });
+      var oi = num({ value: obt, placeholder: 'Got', min: 0, step: 'any', style: 'max-width:110px' });
+      var mi = num({ value: max, placeholder: 'Out of', min: 0, step: 'any', style: 'max-width:110px' });
+      var del = btn('✕', function () { r.remove(); upd(); });
+      [ni, oi, mi].forEach(function (el) { el.addEventListener('input', upd); });
+      r.appendChild(field('Subject', ni)); r.appendChild(field('Marks got', oi)); r.appendChild(field('Out of', mi)); r.appendChild(del);
+      rowsBox.appendChild(r);
+    }
+    addRow('', '', 100); addRow('', '', 100); addRow('', '', 100);
+    box.appendChild(btn('＋ Add subject', function () { addRow('', '', 100); }));
+    var r = res(box);
+    function upd() {
+      var obt = 0, tot = 0, n = 0;
+      rowsBox.querySelectorAll('.row').forEach(function (row) {
+        var ins = row.querySelectorAll('input');
+        var o = parseFloat(ins[1].value), m = parseFloat(ins[2].value);
+        if (m > 0) { tot += m; obt += Math.min(Math.max(o || 0, 0), m); n++; }
+      });
+      var mk = TV.marks(obt, tot);
+      r.innerHTML = '';
+      if (!mk || n === 0) { r.textContent = 'Enter marks for at least one subject.'; return; }
+      r.appendChild(h('div', { 'class': 'big' }, hFmtQ(mk.pct) + '%'));
+      r.appendChild(h('p', null, 'Total: ' + hFmtQ(obt) + ' out of ' + hFmtQ(tot) + ' across ' + n + ' subject(s) · Grade on the common scale: ' + mk.grade + ' (A+ ≥ 90, A ≥ 80, B+ ≥ 70, B ≥ 60, C ≥ 50, D ≥ 40 — schools and boards vary).'));
+    }
+    upd();
+  }
+
+  function tAttendance(box) {
+    var att = num({ placeholder: 'e.g. 45', min: 0, step: '1' });
+    var tot = num({ placeholder: 'e.g. 50', min: 0, step: '1' });
+    var target = num({ value: 75, min: 1, step: 'any' });
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Classes attended', att)); row.appendChild(field('Classes held so far', tot)); row.appendChild(field('Target %', target)); box.appendChild(row);
+    var r = res(box);
+    function upd() {
+      var a = TV.attendance(parseFloat(att.value), parseFloat(tot.value), parseFloat(target.value));
+      r.innerHTML = '';
+      if (!a) { r.textContent = 'Enter classes attended and held (attended cannot be more than held).'; return; }
+      r.appendChild(h('div', { 'class': 'big' }, 'Attendance: ' + hFmtQ(a.pct) + '%'));
+      if (a.need > 0) r.appendChild(h('p', null, 'To reach ' + target.value + '% you must attend the next ' + a.need + ' class(es) without missing any.'));
+      else r.appendChild(h('p', null, 'You are at or above ' + target.value + '%. You can miss up to ' + a.canMiss + ' more class(es) and stay at or above the target.'));
+    }
+    [att, tot, target].forEach(function (el) { el.addEventListener('input', upd); });
+    upd();
+  }
+
+  function tFreelanceRate(box) {
+    var target = num({ placeholder: 'e.g. 80000', min: 0, step: 'any' });
+    var days = num({ value: 20, min: 1, step: 'any' });
+    var buffer = num({ value: 20, min: 0, step: 'any' });
+    box.appendChild(field('Monthly income you want to take home', target));
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Billable days per month', days)); row.appendChild(field('Add % for tax, holidays & gaps', buffer)); box.appendChild(row);
+    var r = res(box);
+    function upd() {
+      var d = TV.dayRate(parseFloat(target.value), parseFloat(days.value), parseFloat(buffer.value));
+      r.innerHTML = '';
+      if (!d) { r.textContent = 'Enter your target monthly income and billable days.'; return; }
+      r.appendChild(h('div', { 'class': 'big' }, 'Day rate: ' + fmt(d.day)));
+      r.appendChild(h('p', null, 'Hourly rate (8-hour day): ' + fmt(d.hour) + ' · Weekly rate (5 days): ' + fmt(d.week)));
+      r.appendChild(h('p', null, 'You need to bill ' + fmt(d.need) + ' a month (target + buffer) across ' + days.value + ' billable days.'));
+    }
+    [target, days, buffer].forEach(function (el) { el.addEventListener('input', upd); });
+    upd();
+  }
+
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
     'text-reverser': tReverse, 'remove-duplicate-lines': tDedupe, 'lorem-ipsum-generator': tLorem,
@@ -3225,13 +4630,16 @@
     'image-to-pdf': tImgToPdf, 'pdf-to-image': tPdfToImg,
     'calendar': tCalendar, 'translator': tTranslator, 'currency-converter': tCurrency, 'country-capital-finder': tCapital,
     'concrete-mix-calculator': tConcreteMix, 'brick-calculator': tBrick, 'concrete-volume-calculator': tConcreteVol, 'steel-weight-calculator': tSteelWeight, 'tile-calculator': tTiles, 'ohms-law-calculator': tOhmsLaw, 'voltage-drop-calculator': tVoltageDrop, 'power-converter': tPowerConvert, 'torque-converter': tTorque,
-    'color-palette-generator': tPalette, 'gradient-generator': tGradient, 'contrast-checker': tContrast, 'aspect-ratio-calculator': tAspect, 'image-color-picker': tImgColorPicker, 'lorem-ipsum-generator': tLorem, 'px-to-rem-converter': tPxRem, 'box-shadow-generator': tShadow, 'file-transfer': tFileTransfer, 'photo-palette': tPhotoPalette, 'svg-optimizer': tSvgOptimizer, 'favicon-generator': tFavicon, 'pattern-generator': tPattern, 'type-scale-calculator': tTypeScale, 'tints-and-shades': tTintsShades, 'border-radius-generator': tRadius, 'svg-to-png': tSvgToPng,
+    'color-palette-generator': tPalette, 'gradient-generator': tGradient, 'contrast-checker': tContrast, 'aspect-ratio-calculator': tAspect, 'image-color-picker': tImgColorPicker, 'lorem-ipsum-generator': tLorem, 'px-to-rem-converter': tPxRem, 'box-shadow-generator': tShadow, 'file-transfer': tFileTransfer, 'photo-palette': tPhotoPalette, 'svg-optimizer': tSvgOptimizer, 'favicon-generator': tFavicon, 'pattern-generator': tPattern, 'type-scale-calculator': tTypeScale, 'tints-and-shades': tTintsShades, 'border-radius-generator': tRadius, 'svg-to-png': tSvgToPng, 'cmyk-converter': tCmyk, 'paper-sizes': tPaper, 'placeholder-image': tPlaceholder, 'image-to-base64': tImgBase64, 'duotone-maker': tDuotone, 'color-harmonies': tHarmonies,
     'uuid-generator': tUuid, 'timestamp-converter': tTimestamp, 'resume-builder': tResume, 'cover-letter-generator': tCoverLetter, 'salary-converter': tSalary, 'date-calculator': tDateCalc,
+    'attendance-register': tAttendanceRegister, 'payslip-generator': tPayslip, 'offer-letter-generator': tOfferLetter, 'working-days-calculator': tWorkingDays, 'notice-period-calculator': tNoticePeriod, 'leave-balance-calculator': tLeaveBalance, 'leave-days-planner': tLeavePlanner, 'overtime-calculator': tOvertime, 'shift-hours-calculator': tShiftHours, 'salary-breakdown': tSalaryBreakdown,
     'gpa-calculator': tGpa, 'study-timer': tStudyTimer, 'quadratic-solver': tQuadratic, 'roman-numeral-converter': tRoman, 'gst-vat-calculator': tGst, 'profit-margin-calculator': tMargin, 'break-even-calculator': tBreakeven, 'invoice-generator': tInvoice, 'quotation-maker': tQuotation, 'receipt-maker': tReceipt, 'business-loan-calculator': tBizLoan, 'uae-gratuity-calculator': tGratuity, 'late-payment-calculator': tLatePay, 'expense-tracker': tExpenses, 'discount-tax-calculator': tDiscountTax, 'roi-calculator': tRoi, 'day-rate-calculator': tDayRate, 'golden-hour-calculator': tGoldenHour, 'depth-of-field-calculator': tDof, 'print-size-calculator': tPrintSize, 'rule-500-calculator': t500Rule,
     'youtube-money-calculator': tYtMoney, 'hashtag-generator': tHashtags, 'video-file-size-calculator': tVideoSize, 'upload-time-calculator': tUploadTime, 'slow-motion-calculator': tSlowMo, 'film-storage-calculator': tFilmStorage, 'call-sheet-generator': tCallSheet, 'shot-list-generator': tShotList,
     'document-scanner': tScanner, 'notes': tNotes, 'code-snippets': tSnippets, 'document-redaction': tRedact,
     'vocal-remover': tVocalRemover, 'audio-trimmer': tAudioTrimmer, 'audio-speed-changer': tSpeedChanger, 'audio-enhancer': tAudioEnhancer, 'mp3-noise-cleaner': tMp3NoiseCleaner, 'metronome': tMetronome,
-    'image-upscaler': tImageUpscaler, 'video-enhancer': tVideoEnhancer, 'status-photo-maker': tStatusMaker
+    'image-upscaler': tImageUpscaler, 'video-enhancer': tVideoEnhancer, 'status-photo-maker': tStatusMaker,
+    'recipe-scaler': tRecipeScaler, 'cooking-converter': tCookingConverter, 'household-budget-planner': tBudgetPlanner, 'daily-expense-tracker': tDailyExpenses, 'grocery-list-maker': tGroceryList, 'electricity-bill-estimator': tElecBill, 'chit-fund-calculator': tChitFund, 'moi-gift-record': tMoiRecord, 'school-fee-reminder': tSchoolFees, 'lpg-tracker': tLpgTracker,
+    'bill-splitter': tBillSplitter, 'fuel-cost-calculator': tFuelCost, 'land-area-converter': tLandConverter, 'rent-affordability-calculator': tRentAffordability, 'electricity-cost-calculator': tElecCost, 'marks-percentage-calculator': tMarks, 'attendance-calculator': tAttendance, 'freelance-rate-calculator': tFreelanceRate
   };
   function init() {
     var box = document.getElementById('tool');
