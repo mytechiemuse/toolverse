@@ -4129,7 +4129,7 @@
       { id: 'minimal', name: 'Minimal White & Gold' },
       { id: 'wreath', name: 'Wreath & Candles' }
     ];
-    var state = { tpl: 'classic', size: 'post', greet: 'Merry Christmas', wish: '', from: '' };
+    var state = { tpl: 'classic', size: 'post', greet: 'Merry Christmas', wish: '', from: '', photoImg: null };
 
     var cv = h('canvas', { style: 'max-width:100%;height:auto;border-radius:14px;box-shadow:0 10px 34px rgba(0,0,0,.45);display:block;margin:12px auto 4px' });
     var SIZES = { post: [1080, 1080], story: [1080, 1920], wallpaper: [1080, 1920] };
@@ -4273,6 +4273,13 @@
       if (!tall) { artY = H * 0.40; artS = H * 0.46; yG = H * 0.755; yW = H * 0.845; yF = H * 0.925; }
       else if (wall) { artY = H * 0.47; artS = H * 0.30; yG = H * 0.735; yW = H * 0.805; yF = H * 0.875; }
       else { artY = H * 0.38; artS = H * 0.30; yG = H * 0.665; yW = H * 0.735; yF = H * 0.805; }
+      /* with a photo, the artwork makes room for a circular photo frame above the greeting
+         (on Wallpaper the frame sits below the quiet top band, with the artwork) */
+      if (state.photoImg) {
+        if (!tall) { artY = H * 0.335; artS = H * 0.35; yG = H * 0.80; yW = H * 0.87; yF = H * 0.935; }
+        else if (wall) { artY = H * 0.45; artS = H * 0.28; yG = H * 0.80; yW = H * 0.855; yF = H * 0.905; }
+        else { artY = H * 0.335; artS = H * 0.28; yG = H * 0.715; yW = H * 0.78; yF = H * 0.84; }
+      }
       var R = rng(42), i, x, y;
       var tpl = state.tpl;
       var SERIF = 'Georgia, "Times New Roman", serif', SANS = 'Arial, Helvetica, sans-serif';
@@ -4408,6 +4415,27 @@
         candle(cx, W * 0.73, artY + artS * 0.50, artS * 0.24, true);
         drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.10, greetWeight: '700', greetFont: SERIF, greetColor: '#f7e7bb', textColor: '#f3ead2', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
       }
+      if (state.photoImg) drawPhoto(cx, W, H);
+    }
+    function drawPhoto(cx, W, H) {
+      var img = state.photoImg; if (!img) return;
+      var wall = state.size === 'wallpaper', tall = H > W;
+      var r, cy;
+      if (!tall) { r = W * 0.105; cy = H * 0.63; }
+      else if (wall) { r = W * 0.125; cy = H * 0.685; }
+      else { r = W * 0.125; cy = H * 0.585; }
+      var px = W / 2;
+      cx.save();
+      cx.beginPath(); cx.arc(px, cy + r * 0.05, r + 5, 0, 7); cx.fillStyle = 'rgba(0,0,0,.28)'; cx.fill();
+      cx.beginPath(); cx.arc(px, cy, r, 0, 7); cx.clip();
+      var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+      var s = Math.max((2 * r) / iw, (2 * r) / ih), dw = iw * s, dh = ih * s;
+      cx.drawImage(img, px - dw / 2, cy - dh / 2, dw, dh);
+      cx.restore();
+      cx.save();
+      cx.beginPath(); cx.arc(px, cy, r + 3, 0, 7); cx.strokeStyle = '#e9c883'; cx.lineWidth = Math.max(4, W * 0.007); cx.stroke();
+      cx.beginPath(); cx.arc(px, cy, r + 4 + Math.max(5, W * 0.009), 0, 7); cx.strokeStyle = 'rgba(233,200,131,.45)'; cx.lineWidth = 2; cx.stroke();
+      cx.restore();
     }
     function roundRect(cx, x, y, w, h2, r) {
       cx.beginPath();
@@ -4452,19 +4480,37 @@
     }
     var gIn = txt({ value: 'Merry Christmas', maxlength: '60', placeholder: 'Greeting line' });
     var wIn = txt({ maxlength: '110', placeholder: 'Wishing you joy, health and happiness this Christmas' });
-    var fIn = txt({ maxlength: '48', placeholder: 'Your name or family name' });
+    var fIn = txt({ maxlength: '48', placeholder: 'Your name (optional)' });
     [gIn, wIn, fIn].forEach(function (inp, ix) {
       inp.addEventListener('input', function () {
         if (ix === 0) state.greet = inp.value; else if (ix === 1) state.wish = inp.value; else state.from = inp.value;
         render();
       });
     });
-    box.appendChild(h('p', { style: 'margin:2px 0 8px;color:#9aa7ba;font-size:14.5px' }, 'Pick a design, type your words, and download a finished Christmas poster. Everything is drawn in your browser — nothing is uploaded.'));
+    var pIn = h('input', { type: 'file', accept: 'image/*' });
+    pIn.style.display = 'none';
+    var pBtn = btn('📷 Add your photo', function () { pIn.click(); });
+    pBtn.type = 'button';
+    var pRm = btn('Remove photo', function () { state.photoImg = null; pIn.value = ''; pRm.style.display = 'none'; pBtn.textContent = '📷 Add your photo'; render(); out.textContent = 'Photo removed — the poster is back to the artwork-only design.'; });
+    pRm.type = 'button'; pRm.style.display = 'none';
+    pIn.addEventListener('change', function () {
+      var f = pIn.files && pIn.files[0]; if (!f) return;
+      var url = URL.createObjectURL(f), im = new Image();
+      im.onload = function () { state.photoImg = im; pRm.style.display = ''; pBtn.textContent = '📷 Change photo'; render(); out.textContent = 'Photo added — it is placed on the poster right here on your device and is never uploaded.'; };
+      im.onerror = function () { URL.revokeObjectURL(url); out.textContent = 'That file could not be read as an image — please pick a JPG or PNG photo.'; };
+      im.src = url;
+    });
+    var pRow = h('div', { 'class': 'row', style: 'flex-wrap:wrap;gap:8px' });
+    pRow.appendChild(pBtn); pRow.appendChild(pRm); pRow.appendChild(pIn);
+    box.appendChild(h('p', { style: 'margin:2px 0 8px;color:#9aa7ba;font-size:14.5px' }, 'Pick a design, add your photo if you like, type your words, and download a finished Christmas poster. Everything happens in your browser — your photo stays on your device and nothing is uploaded.'));
     box.appendChild(h('h3', { style: 'margin:10px 0 6px' }, '1 · Choose a template'));
     box.appendChild(tplRow);
     box.appendChild(h('h3', { style: 'margin:14px 0 6px' }, '2 · Choose a size'));
     box.appendChild(sizeRow);
-    box.appendChild(h('h3', { style: 'margin:14px 0 6px' }, '3 · Your words'));
+    box.appendChild(h('h3', { style: 'margin:14px 0 6px' }, '3 · Add your photo (optional)'));
+    box.appendChild(pRow);
+    box.appendChild(h('p', { style: 'margin:2px 0 4px;color:#9aa7ba;font-size:14.5px' }, 'Your photo stays on your device — it is placed on the poster in your browser and never uploaded.'));
+    box.appendChild(h('h3', { style: 'margin:14px 0 6px' }, '4 · Your words'));
     var r1 = h('div', { 'class': 'row' }); r1.appendChild(field('Greeting', gIn)); box.appendChild(r1);
     var r2 = h('div', { 'class': 'row' }); r2.appendChild(field('Wishes / message (optional)', wIn)); box.appendChild(r2);
     var r3 = h('div', { 'class': 'row' }); r3.appendChild(field('From (optional)', fIn)); box.appendChild(r3);
