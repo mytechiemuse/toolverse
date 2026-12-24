@@ -131,3 +131,65 @@ section h2{font-size:1.1rem;margin:0 0 12px;padding:9px 13px;background:#0d1526;
 .spot-pitch{color:#c3cde6;font-size:1.08rem;line-height:1.5;max-width:560px}
 .spot-btn{flex:none;font-weight:700;font-size:1.02rem;color:#171106;background:linear-gradient(180deg,#f7e7bb,#ecc987 55%,#cfa14f);border-radius:999px;padding:14px 26px;box-shadow:0 10px 20px rgba(0,0,0,.42)}
 @media (max-width:560px){.spot{flex-direction:column;align-items:flex-start;gap:18px;padding:26px 22px;margin-top:26px}.spot-ic{width:84px;height:84px;border-radius:20px}.spot-ic svg{width:46px;height:46px}.spot-title{font-size:1.55rem}.spot-pitch{font-size:1rem}.spot-btn{width:100%;text-align:center}}
+
+/* ===== Gearqo change set (2026-12-24) ===== */
+
+/* hero-banner-motion: visible-but-safe hero background motion. Two soft radial glows drift slowly and one light sheen sweeps across — transform ONLY (no backdrop-filter, no blur/filter animation, no large-area repaint). Paused while the tab is hidden (.fx-off, set by the marked script in index.html) and fully static under prefers-reduced-motion. Remove this block + the marked hero-fx div/script in index.html to remove the feature. */
+.hero-fx{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.fx-glow{position:absolute;border-radius:50%;will-change:transform}
+.fx-g1{width:420px;height:420px;left:-120px;top:-170px;background:radial-gradient(circle,rgba(147,197,253,.34) 0%,rgba(147,197,253,0) 65%);animation:fxDrift1 16s ease-in-out infinite alternate}
+.fx-g2{width:380px;height:380px;right:-100px;bottom:-190px;background:radial-gradient(circle,rgba(236,201,135,.30) 0%,rgba(236,201,135,0) 65%);animation:fxDrift2 19s ease-in-out infinite alternate}
+.fx-sheen{position:absolute;top:-20%;bottom:-20%;left:0;width:34%;background:linear-gradient(100deg,rgba(255,255,255,0) 0%,rgba(255,255,255,.09) 50%,rgba(255,255,255,0) 100%);transform:translateX(-140%) skewX(-8deg);animation:fxSheen 7.5s ease-in-out infinite}
+@keyframes fxDrift1{from{transform:translate(0,0)}to{transform:translate(120px,44px)}}
+@keyframes fxDrift2{from{transform:translate(0,0)}to{transform:translate(-110px,-38px)}}
+@keyframes fxSheen{0%{transform:translateX(-140%) skewX(-8deg)}55%,100%{transform:translateX(430%) skewX(-8deg)}}
+.hero-fx.fx-off .fx-glow,.hero-fx.fx-off .fx-sheen{animation-play-state:paused}
+@media (prefers-reduced-motion:reduce){.fx-glow,.fx-sheen{animation:none}}
+
+/* Search bar: centred at every width + magnifier icon inside the input (2026-12-24) */
+.sbar{position:relative;width:min(560px,100%);margin:0 auto}
+.sbar input{width:100%;padding-left:48px}
+.sbar-ic{position:absolute;left:16px;top:50%;transform:translateY(-50%);width:20px;height:20px;color:#93b4f5;pointer-events:none}
+
+/* House-ad restyle (2026-12-24): each creative in its OWN brand colours, bold CTA pill, small AD label so placements read as advertisements. Salah, Explorikids and Ithu Indie creatives removed at the owner's direction. */
+.rail-c{position:relative;padding:14px 13px;box-shadow:0 10px 24px rgba(0,0,0,.35);transition:transform .18s ease,box-shadow .18s ease}
+.rail-c:hover{transform:translateY(-2px);box-shadow:0 14px 28px rgba(0,0,0,.42)}
+.rail-ad{position:absolute;top:8px;right:10px;font-size:9px;font-weight:800;letter-spacing:.14em;color:rgba(255,255,255,.78);border:1px solid rgba(255,255,255,.42);border-radius:4px;padding:1px 5px}
+.rail-dg{background:linear-gradient(160deg,#3a2a07,#171106 72%);border-color:rgba(236,201,135,.8)}
+.rail-dg .rail-badge{background:linear-gradient(180deg,#ffe9a8,#cfa14f);color:#171106}
+.rail-dg .rail-cta{background:linear-gradient(180deg,#ffe9a8,#e9c883 55%,#cfa14f);color:#171106}
+.rail-dg .rail-tag{color:#e8dcc0}
+.rail-sq{background:linear-gradient(160deg,#128a6e,#0a4a3c 76%);border-color:rgba(255,183,3,.7)}
+.rail-sq .rail-badge{background:linear-gradient(180deg,#ffb703,#f59e0b);color:#231a00}
+.rail-sq .rail-cta{background:linear-gradient(180deg,#ffc93c,#ffb703);color:#231a00}
+.rail-sq .rail-tag{color:#d7f0e7}
+.rail-wq{background:linear-gradient(160deg,#fdfaf2,#f4eee0);border-color:#c9a227}
+.rail-wq b{color:#171923}
+.rail-wq .rail-badge{background:linear-gradient(180deg,#c9a227,#b8912a);color:#fff}
+.rail-wq .rail-cta{background:linear-gradient(180deg,#c9a227,#b8912a);color:#fff}
+.rail-wq .rail-tag{color:#5d6172}
+.rail-wq .rail-ad{color:rgba(23,25,35,.55);border-color:rgba(23,25,35,.35)}
+.rail-mt{background:linear-gradient(160deg,#4f46e5,#7c3aed 82%);border-color:rgba(167,139,250,.75)}
+.rail-mt .rail-badge{background:linear-gradient(180deg,#a5b4fc,#818cf8);color:#1e1b4b}
+.rail-mt .rail-cta{background:linear-gradient(180deg,#c7d2fe,#a5b4fc);color:#1e1b4b}
+.rail-mt .rail-tag{color:#e0e7ff}
+
+/* Footer house strip restyle (2026-12-24): brand-coloured mini ad cards with tagline + CTA pill, replacing the plain pill links. Salah, Explorikids and Ithu Indie links removed at the owner's direction. */
+.mtm .links{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.mtm .links a.mtm-c{display:block;border-radius:12px;padding:13px 15px;text-decoration:none;border:1px solid;transition:transform .18s ease}
+.mtm .links a.mtm-c:hover{transform:translateY(-2px)}
+.mtm-c b{display:block;font-size:.95rem;margin-bottom:3px;color:inherit}
+.mtm-c span{display:block;font-size:.8rem;line-height:1.45}
+.mtm-c i{display:inline-block;margin-top:9px;font-style:normal;font-weight:800;font-size:.78rem;border-radius:999px;padding:5px 12px}
+.mtm-dg{background:linear-gradient(160deg,#3a2a07,#171106 75%);border-color:rgba(236,201,135,.75);color:#f7e7bb}
+.mtm-dg span{color:#e8dcc0}
+.mtm-dg i{background:linear-gradient(180deg,#ffe9a8,#cfa14f);color:#171106}
+.mtm-sq{background:linear-gradient(160deg,#128a6e,#0a4a3c 78%);border-color:rgba(255,183,3,.65);color:#fff}
+.mtm-sq span{color:#d7f0e7}
+.mtm-sq i{background:linear-gradient(180deg,#ffc93c,#ffb703);color:#231a00}
+.mtm-wq{background:linear-gradient(160deg,#fdfaf2,#f4eee0);border-color:#c9a227;color:#171923}
+.mtm-wq span{color:#5d6172}
+.mtm-wq i{background:linear-gradient(180deg,#c9a227,#b8912a);color:#fff}
+.mtm-mt{background:linear-gradient(160deg,#4f46e5,#7c3aed 82%);border-color:rgba(167,139,250,.7);color:#fff}
+.mtm-mt span{color:#e0e7ff}
+.mtm-mt i{background:linear-gradient(180deg,#c7d2fe,#a5b4fc);color:#1e1b4b}
