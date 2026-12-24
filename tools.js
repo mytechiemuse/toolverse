@@ -34,6 +34,236 @@
     pctChange: function (a, b) { return a === 0 ? null : (b - a) / a * 100; },
     discount: function (price, pct) { var off = price * pct / 100; return { off: off, final: price - off }; }
   };
+
+  /* ---------- pure helpers for the designer batch + file transfer (unit-tested) ---------- */
+  TV.fmtBytes = function (n) {
+    if (!n || n <= 0) return '0 B';
+    var u = ['B', 'KB', 'MB', 'GB', 'TB'], i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+    return (n / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 2) + ' ' + u[i];
+  };
+  TV.mixHex = function (hex, target, f) {
+    var a = hexToRgb(hex), b = hexToRgb(target);
+    return rgbToHex(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f);
+  };
+  TV.tintsShades = function (hex, n) {
+    var tints = [], shades = [], i, f;
+    for (i = 1; i <= n; i++) { f = i / (n + 1); tints.push(TV.mixHex(hex, '#ffffff', f)); shades.push(TV.mixHex(hex, '#000000', f)); }
+    return { base: hex, tints: tints, shades: shades };
+  };
+  TV.quantize = function (data, maxColors) {
+    var px = [], i;
+    for (i = 0; i + 3 < data.length; i += 4) {
+      if (data[i + 3] < 125) continue;
+      px.push([data[i], data[i + 1], data[i + 2]]);
+    }
+    if (!px.length) return [];
+    var total = px.length;
+    function rangeOf(box) {
+      var mn = [255, 255, 255], mx = [0, 0, 0];
+      box.forEach(function (p) { for (var c = 0; c < 3; c++) { if (p[c] < mn[c]) mn[c] = p[c]; if (p[c] > mx[c]) mx[c] = p[c]; } });
+      return [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]];
+    }
+    function avgOf(box) {
+      var s = [0, 0, 0];
+      box.forEach(function (p) { s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; });
+      var n = box.length || 1;
+      return [Math.round(s[0] / n), Math.round(s[1] / n), Math.round(s[2] / n)];
+    }
+    var boxes = [px], guard = 0;
+    while (boxes.length < maxColors && guard++ < 64) {
+      var bi = -1, bScore = -1, bCh = 0;
+      boxes.forEach(function (box, idx) {
+        if (box.length < 2) return;
+        var r = rangeOf(box), ch = 0, c;
+        for (c = 1; c < 3; c++) if (r[c] > r[ch]) ch = c;
+        var score = r[ch] * box.length;
+        if (score > bScore) { bScore = score; bi = idx; bCh = ch; }
+      });
+      if (bi < 0) break;
+      var box = boxes.splice(bi, 1)[0];
+      box.sort(function (a, b) { return a[bCh] - b[bCh]; });
+      var mid = box.length >> 1;
+      boxes.push(box.slice(0, mid), box.slice(mid));
+    }
+    var raw = boxes.map(function (b) {
+      var a = avgOf(b);
+      return { r: a[0], g: a[1], b: a[2], count: b.length };
+    });
+    raw.sort(function (a, b) { return b.count - a.count; });
+    /* merge near-identical colours (median-cut often splits one big colour into twins) */
+    var out = [];
+    raw.forEach(function (c) {
+      var hit = null;
+      for (var i = 0; i < out.length; i++) {
+        var d = Math.abs(out[i].r - c.r) + Math.abs(out[i].g - c.g) + Math.abs(out[i].b - c.b);
+        if (d < 42) { hit = out[i]; break; }
+      }
+      if (hit) {
+        var n = hit.count + c.count;
+        hit.r = Math.round((hit.r * hit.count + c.r * c.count) / n);
+        hit.g = Math.round((hit.g * hit.count + c.g * c.count) / n);
+        hit.b = Math.round((hit.b * hit.count + c.b * c.count) / n);
+        hit.count = n;
+      } else out.push(c);
+    });
+    out.forEach(function (c) { c.hex = rgbToHex(c.r, c.g, c.b); c.share = Math.round(c.count / total * 1000) / 10; });
+    out.sort(function (a, b) { return b.count - a.count; });
+    return out;
+  };
+  TV.svgOptimize = function (src, opts) {
+    opts = opts || {};
+    var s = String(src == null ? '' : src).trim();
+    if (!/<svg[\s>]/i.test(s)) return { ok: false, err: 'No <svg> tag found — paste a complete SVG file.' };
+    var before = s.length, out = s;
+    if (opts.comments) out = out.replace(/<!--[\s\S]*?-->/g, '');
+    if (opts.metadata) {
+      out = out.replace(/<\?xml[\s\S]*?\?>/g, '');
+      out = out.replace(/<!DOCTYPE[\s\S]*?>/gi, '');
+      out = out.replace(/<metadata[\s\S]*?<\/metadata>/gi, '');
+      out = out.replace(/\s+(inkscape|sodipodi):[a-zA-Z-]+="[^"]*"/g, '');
+      out = out.replace(/\s+(inkscape|sodipodi):[a-zA-Z-]+='[^']*'/g, '');
+      out = out.replace(/<sodipodi:namedview[\s\S]*?\/>/gi, '');
+    }
+    if (opts.dims) {
+      out = out.replace(/<svg([^>]*?)>/i, function (m, attrs) {
+        if (!/viewBox\s*=/i.test(attrs)) return m;
+        var a = attrs.replace(/\s+(width|height)\s*=\s*"[^"]*"/gi, '').replace(/\s+(width|height)\s*=\s*'[^']*'/gi, '');
+        return '<svg' + a + '>';
+      });
+    }
+    if (opts.whitespace) out = out.replace(/>\s+</g, '><').replace(/\s{2,}/g, ' ').trim();
+    if (!/<svg[\s>]/i.test(out)) return { ok: false, err: 'Optimising broke the SVG — try switching an option off.' };
+    return { ok: true, out: out, before: before, after: out.length };
+  };
+  TV.typeScale = function (base, ratio) {
+    var names = { '-2': 'Tiny', '-1': 'Small', '0': 'Body text', '1': 'H6', '2': 'H5', '3': 'H4', '4': 'H3', '5': 'H2', '6': 'H1' };
+    var out = [], st, px;
+    for (st = -2; st <= 6; st++) {
+      px = base * Math.pow(ratio, st);
+      out.push({ step: st, name: names[String(st)], px: Math.round(px * 100) / 100, rem: Math.round(px / 16 * 10000) / 10000 });
+    }
+    return out;
+  };
+  TV.ico = function (pngs) {
+    var head = 6, off = head + pngs.length * 16, total = off, i;
+    for (i = 0; i < pngs.length; i++) total += pngs[i].data.length;
+    var buf = new ArrayBuffer(total), v = new DataView(buf), u8 = new Uint8Array(buf);
+    v.setUint16(0, 0, true); v.setUint16(2, 1, true); v.setUint16(4, pngs.length, true);
+    pngs.forEach(function (p, idx) {
+      var e = head + idx * 16, b = p.size >= 256 ? 0 : p.size;
+      u8[e] = b; u8[e + 1] = b; u8[e + 2] = 0; u8[e + 3] = 0;
+      v.setUint16(e + 4, 1, true); v.setUint16(e + 6, 32, true);
+      v.setUint32(e + 8, p.data.length, true); v.setUint32(e + 12, off, true);
+      u8.set(p.data, off); off += p.data.length;
+    });
+    return buf;
+  };
+  TV.pattern = function (kind, o) {
+    var t = o.tile, fg = o.fg, bg = o.bg, sw = o.sw || 2;
+    var dot = o.dot || Math.max(2, Math.round(t * 0.14)), inner = '';
+    if (bg && bg !== 'none') inner += '<rect width="' + t + '" height="' + t + '" fill="' + bg + '"/>';
+    if (kind === 'dots') inner += '<circle cx="' + (t / 2) + '" cy="' + (t / 2) + '" r="' + dot + '" fill="' + fg + '"/>';
+    else if (kind === 'grid') inner += '<path d="M' + t + ' 0H0V' + t + '" fill="none" stroke="' + fg + '" stroke-width="' + sw + '"/>';
+    else if (kind === 'diagonal') inner += '<path d="M0 ' + t + 'L' + t + ' 0" fill="none" stroke="' + fg + '" stroke-width="' + sw + '"/>';
+    else if (kind === 'waves') inner += '<path d="M0 ' + (t / 2) + ' Q' + (t / 4) + ' 0 ' + (t / 2) + ' ' + (t / 2) + ' T' + t + ' ' + (t / 2) + '" fill="none" stroke="' + fg + '" stroke-width="' + sw + '"/>';
+    else if (kind === 'checker') { var hf = t / 2; inner += '<rect width="' + hf + '" height="' + hf + '" fill="' + fg + '"/><rect x="' + hf + '" y="' + hf + '" width="' + hf + '" height="' + hf + '" fill="' + fg + '"/>'; }
+    else if (kind === 'plus') {
+      var L = Math.round(t * 0.56), w = Math.max(2, sw * 2);
+      inner += '<rect x="' + ((t - w) / 2) + '" y="' + ((t - L) / 2) + '" width="' + w + '" height="' + L + '" fill="' + fg + '"/><rect x="' + ((t - L) / 2) + '" y="' + ((t - w) / 2) + '" width="' + L + '" height="' + w + '" fill="' + fg + '"/>';
+    }
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + t + '" height="' + t + '" viewBox="0 0 ' + t + ' ' + t + '">' + inner + '</svg>';
+  };
+  TV.blobRadius = function (v) {
+    return v[0] + '% ' + v[1] + '% ' + v[2] + '% ' + v[3] + '% / ' + v[4] + '% ' + v[5] + '% ' + v[6] + '% ' + v[7] + '%';
+  };
+  /* ---------- business / accounts math (unit-tested) ---------- */
+  TV.bizLoan = function (amount, ratePct, months, feePct) {
+    if (!(amount > 0) || !(months > 0)) return null;
+    var r = (ratePct || 0) / 1200, n = Math.round(months), pmt;
+    if (r === 0) pmt = amount / n;
+    else { var f = Math.pow(1 + r, n); pmt = amount * r * f / (f - 1); }
+    var fee = amount * (feePct || 0) / 100;
+    var bal = amount, years = [], yPrin = 0, yInt = 0, totPay = 0, totInt = 0;
+    for (var m = 1; m <= n; m++) {
+      var interest = bal * r, prin = pmt - interest;
+      if (m === n || prin > bal) prin = bal;
+      var pay = prin + interest;
+      bal -= prin; yPrin += prin; yInt += interest; totPay += pay; totInt += interest;
+      if (m % 12 === 0 || m === n) {
+        years.push({ year: years.length + 1, principal: Math.round(yPrin * 100) / 100, interest: Math.round(yInt * 100) / 100, balance: Math.round(Math.max(bal, 0) * 100) / 100 });
+        yPrin = 0; yInt = 0;
+      }
+    }
+    return { emi: Math.round(pmt * 100) / 100, total: Math.round(totPay * 100) / 100, interest: Math.round(totInt * 100) / 100, fee: Math.round(fee * 100) / 100, grandTotal: Math.round((totPay + fee) * 100) / 100, years: years };
+  };
+  TV.gratuity = function (basicMonthly, years) {
+    if (!(basicMonthly > 0) || !(years > 0)) return null;
+    if (years < 1) return { days: 0, amount: 0, eligible: false, capped: false };
+    var daily = basicMonthly / 30;
+    var full = Math.floor(years), frac = years - full;
+    var days = Math.min(full, 5) * 21 + Math.max(0, full - 5) * 30;
+    days += frac * (full < 5 ? 21 : 30);
+    var amount = days * daily, cap = basicMonthly * 24, capped = false;
+    if (amount > cap) { amount = cap; capped = true; }
+    return { days: Math.round(days * 100) / 100, amount: Math.round(amount * 100) / 100, eligible: true, capped: capped };
+  };
+  TV.lateInterest = function (principal, ratePctPerYear, days) {
+    if (!(principal > 0) || !(days > 0)) return null;
+    var interest = principal * (ratePctPerYear || 0) / 100 * days / 365;
+    return { interest: Math.round(interest * 100) / 100, total: Math.round((principal + interest) * 100) / 100, days: days };
+  };
+  TV.priceCalc = function (price, discountPct, taxPct, includesTax) {
+    if (!(price > 0)) return null;
+    var d = (discountPct || 0) / 100, t = (taxPct || 0) / 100, net;
+    net = includesTax ? price / (1 + t) : price;
+    var afterDisc = net * (1 - d);
+    var taxAmt = afterDisc * t;
+    return {
+      startNet: Math.round(net * 100) / 100,
+      discountAmt: Math.round((net - afterDisc) * 100) / 100,
+      afterDiscount: Math.round(afterDisc * 100) / 100,
+      taxAmt: Math.round(taxAmt * 100) / 100,
+      final: Math.round((afterDisc + taxAmt) * 100) / 100
+    };
+  };
+  TV.roi = function (invested, returned, years) {
+    if (!(invested > 0) || !(returned >= 0)) return null;
+    var gain = returned - invested, pct = gain / invested * 100, ann = null;
+    if (years > 0 && returned > 0) ann = (Math.pow(returned / invested, 1 / years) - 1) * 100;
+    return { gain: Math.round(gain * 100) / 100, pct: Math.round(pct * 100) / 100, annualised: ann === null ? null : Math.round(ann * 100) / 100 };
+  };
+  TV.dayRate = function (targetMonthly, billableDays, bufferPct) {
+    if (!(targetMonthly > 0) || !(billableDays > 0)) return null;
+    var need = targetMonthly * (1 + (bufferPct || 0) / 100);
+    var day = need / billableDays;
+    return { need: Math.round(need * 100) / 100, day: Math.round(day * 100) / 100, hour: Math.round(day / 8 * 100) / 100, week: Math.round(day * 5 * 100) / 100 };
+  };
+  TV.numWords = function (n) {
+    var ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+    var tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+    function two(x) { return x < 20 ? ones[x] : tens[Math.floor(x / 10)] + (x % 10 ? '-' + ones[x % 10] : ''); }
+    function three(x) { var hh = Math.floor(x / 100), r = x % 100; return (hh ? ones[hh] + ' Hundred' + (r ? ' ' : '') : '') + (r ? two(r) : ''); }
+    n = Math.floor(Math.abs(n));
+    if (n === 0) return 'Zero';
+    var parts = [], scales = [[1000000000, 'Billion'], [1000000, 'Million'], [1000, 'Thousand']];
+    for (var i = 0; i < scales.length; i++) {
+      var q = Math.floor(n / scales[i][0]);
+      if (q) { parts.push(three(q) + ' ' + scales[i][1]); n = n % scales[i][0]; }
+    }
+    if (n) parts.push(three(n));
+    return parts.join(' ');
+  };
+  TV.expTotals = function (entries) {
+    var total = 0, byCat = {};
+    (entries || []).forEach(function (e) { var a = parseFloat(e.a) || 0; total += a; byCat[e.c] = (byCat[e.c] || 0) + a; });
+    return { total: Math.round(total * 100) / 100, byCat: byCat };
+  };
+  TV.expCsv = function (entries) {
+    function esc(v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+    var rows = ['Date,Description,Category,Amount'];
+    (entries || []).forEach(function (e) { rows.push([esc(e.d), esc(e.t), esc(e.c), (parseFloat(e.a) || 0).toFixed(2)].join(',')); });
+    return rows.join('\n');
+  };
   if (typeof window !== 'undefined') window.TV = TV;
   if (typeof module !== 'undefined' && module.exports) module.exports = TV;
 
@@ -1102,11 +1332,16 @@
   function tGst(box) {
     var out = res(box);
     var amt = num({ placeholder: 'Amount', step: 'any', value: '1000' });
-    var rate = h('select'); [['UAE VAT 5%',5],['GST 5%',5],['GST 12%',12],['GST 18%',18],['GST 28%',28],['VAT 15% (Saudi)',15]].forEach(function(o){ rate.appendChild(h('option',{value:o[1]},o[0])); }); rate.value='5';
+    var rate = h('select'); [['UAE VAT 5%',5],['GST 5%',5],['GST 12%',12],['GST 18%',18],['GST 28%',28],['VAT 15% (Saudi)',15],['Custom rate…','custom']].forEach(function(o){ rate.appendChild(h('option',{value:o[1]},o[0])); }); rate.value='5';
+    var cust = num({ placeholder: 'Your tax rate %', step: 'any', min: '0' });
+    var custField = field('Custom tax rate (%)', cust); custField.style.display = 'none';
+    rate.addEventListener('change', function(){ custField.style.display = rate.value === 'custom' ? '' : 'none'; });
     var mode = h('select'); ['Add tax to amount','Remove tax from amount'].forEach(function(o){ mode.appendChild(h('option',null,o)); });
-    box.appendChild(field('Amount', amt)); box.appendChild(field('Tax rate', rate)); box.appendChild(field('Mode', mode));
+    box.appendChild(field('Amount', amt)); box.appendChild(field('Tax rate', rate)); box.appendChild(custField); box.appendChild(field('Mode', mode));
     box.appendChild(btn('Calculate', function(){
-      var a = parseFloat(amt.value), rt = parseFloat(rate.value); if (!(a>0)) { out.textContent = 'Please enter an amount.'; return; }
+      var a = parseFloat(amt.value), rt = rate.value === 'custom' ? parseFloat(cust.value) : parseFloat(rate.value);
+      if (!(a>0)) { out.textContent = 'Please enter an amount.'; return; }
+      if (!(rt>=0)) { out.textContent = 'Please enter your custom tax rate.'; return; }
       if (mode.selectedIndex === 0) { var tax = a*rt/100; lines(out, ['Amount: ' + a.toFixed(2), 'Tax (' + rt + '%): ' + tax.toFixed(2), 'Total with tax: ' + (a+tax).toFixed(2)]); }
       else { var base = a/(1+rt/100); lines(out, ['Amount before tax: ' + base.toFixed(2), 'Tax included (' + rt + '%): ' + (a-base).toFixed(2), 'Total you entered: ' + a.toFixed(2)]); }
     }));
@@ -1477,6 +1712,145 @@
     var ac = new (window.AudioContext || window.webkitAudioContext)();
     file.arrayBuffer().then(function(ab){ return ac.decodeAudioData(ab); }).then(function(buf){ cb(buf); }).catch(function(){ out.textContent = 'That file could not be read as audio. Try an MP3 or WAV file.'; });
   }
+
+  /* ---------- MP3 Noise Cleaner — spectral-gate noise reduction (pure DSP on TV, unit-tested) ----------
+     Steady-noise removal: estimate the noise spectrum from the quietest frames of the
+     recording itself, then gate every frame against it (spectral subtraction with a
+     floor, smoothed across frequency and time so the result stays natural). */
+  var NC_N = 2048, NC_HOP = 512;
+  var NC_WIN = new Float32Array(NC_N);
+  for (var nci = 0; nci < NC_N; nci++) NC_WIN[nci] = 0.5 - 0.5 * Math.cos(2 * Math.PI * nci / NC_N);
+  TV.NC_PRESETS = {
+    light: { alpha: 1.0, floor: 0.30 },
+    medium: { alpha: 1.7, floor: 0.15 },
+    strong: { alpha: 2.6, floor: 0.07 }
+  };
+  function ncFft(re, im) {
+    var n = re.length, i, j = 0, bit, len, a, b, tr, ti, ur, ui, vr, vi, wr, wi, wpr, wpi, t;
+    for (i = 1; i < n; i++) {
+      bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) { tr = re[i]; re[i] = re[j]; re[j] = tr; ti = im[i]; im[i] = im[j]; im[j] = ti; }
+    }
+    for (len = 2; len <= n; len <<= 1) {
+      var ang = -2 * Math.PI / len;
+      wpr = Math.cos(ang); wpi = Math.sin(ang);
+      for (i = 0; i < n; i += len) {
+        wr = 1; wi = 0;
+        for (j = 0; j < len / 2; j++) {
+          a = i + j; b = a + len / 2;
+          ur = re[a]; ui = im[a];
+          vr = re[b] * wr - im[b] * wi; vi = re[b] * wi + im[b] * wr;
+          re[a] = ur + vr; im[a] = ui + vi;
+          re[b] = ur - vr; im[b] = ui - vi;
+          t = wr * wpr - wi * wpi; wi = wr * wpi + wi * wpr; wr = t;
+        }
+      }
+    }
+  }
+  function ncIfft(re, im) {
+    var n = re.length, i;
+    for (i = 0; i < n; i++) im[i] = -im[i];
+    ncFft(re, im);
+    for (i = 0; i < n; i++) { re[i] /= n; im[i] = -im[i] / n; }
+  }
+  /* channels: array of Float32Array of equal length. Resolves {channels, beforeDb, afterDb}
+     where the dB values are the measured background-noise level in the quietest frames. */
+  TV.ncClean = function (channels, presetKey, onProgress) {
+    var P = TV.NC_PRESETS[presetKey] || TV.NC_PRESETS.medium;
+    var nCh = channels.length, len = channels[0].length, c, i, f, k;
+    var pad = NC_N, Lp = len + 2 * pad, half = NC_N / 2 + 1;
+    var F = Math.max(1, Math.floor((Lp - NC_N) / NC_HOP) + 1);
+    var padded = [];
+    for (c = 0; c < nCh; c++) { var pc = new Float32Array(Lp); pc.set(channels[c], pad); padded.push(pc); }
+    /* frame loudness on the channel mix (subsampled step 2 — plenty for a loudness ranking) */
+    var rms = new Float32Array(F);
+    for (f = 0; f < F; f++) {
+      var s0 = f * NC_HOP, acc = 0;
+      for (c = 0; c < nCh; c++) { var d0 = padded[c]; for (i = 0; i < NC_N; i += 2) { var v0 = d0[s0 + i]; acc += v0 * v0; } }
+      rms[f] = Math.sqrt(acc / ((NC_N / 2) * nCh));
+    }
+    /* quietest frames carry the noise profile; drop pure digital-silence frames when real ones exist */
+    var order = []; for (f = 0; f < F; f++) order.push(f);
+    order.sort(function (a, b) { return rms[a] - rms[b]; });
+    var band = order.slice(0, Math.max(4, Math.floor(F * 0.25)));
+    var real = band.filter(function (fi) { return rms[fi] > 1e-5; });
+    var quiet = (real.length >= 4 ? real : band).slice(0, 300);
+    var beforeAcc = 0; for (i = 0; i < quiet.length; i++) beforeAcc += rms[quiet[i]];
+    var beforeRms = quiet.length ? beforeAcc / quiet.length : 0;
+    /* average magnitude spectrum of the quiet frames, per channel */
+    var re = new Float32Array(NC_N), im = new Float32Array(NC_N);
+    var noise = [];
+    for (c = 0; c < nCh; c++) {
+      var accN = new Float32Array(half), dN = padded[c];
+      for (var qi = 0; qi < quiet.length; qi++) {
+        var s1 = quiet[qi] * NC_HOP;
+        for (i = 0; i < NC_N; i++) { re[i] = dN[s1 + i] * NC_WIN[i]; im[i] = 0; }
+        ncFft(re, im);
+        for (k = 0; k < half; k++) accN[k] += Math.sqrt(re[k] * re[k] + im[k] * im[k]);
+      }
+      for (k = 0; k < half; k++) accN[k] /= (quiet.length || 1);
+      noise.push(accN);
+    }
+    var wsum = new Float32Array(Lp), outs = [];
+    function processChannel(ci) {
+      return new Promise(function (resolve) {
+        var d = padded[ci], Nz = noise[ci], out = new Float32Array(Lp);
+        var prevG = new Float32Array(half), G = new Float32Array(half), Gs = new Float32Array(half);
+        for (k = 0; k < half; k++) prevG[k] = 1;
+        var fr = 0;
+        function step() {
+          var end = Math.min(F, fr + 150);
+          for (; fr < end; fr++) {
+            var s0 = fr * NC_HOP;
+            for (i = 0; i < NC_N; i++) { re[i] = d[s0 + i] * NC_WIN[i]; im[i] = 0; }
+            ncFft(re, im);
+            for (k = 0; k < half; k++) {
+              var M = Math.sqrt(re[k] * re[k] + im[k] * im[k]);
+              var g = M > 1e-9 ? (M - P.alpha * Nz[k]) / M : P.floor;
+              G[k] = g < P.floor ? P.floor : (g > 1 ? 1 : g);
+            }
+            for (k = 0; k < half; k++) {
+              var gs = 0.25 * G[Math.max(0, k - 1)] + 0.5 * G[k] + 0.25 * G[Math.min(half - 1, k + 1)];
+              if (gs < prevG[k]) gs = 0.55 * prevG[k] + 0.45 * gs;
+              Gs[k] = gs; prevG[k] = gs;
+            }
+            for (k = 0; k < half; k++) { re[k] *= Gs[k]; im[k] *= Gs[k]; }
+            for (k = half; k < NC_N; k++) { var kk = NC_N - k; re[k] *= Gs[kk]; im[k] *= Gs[kk]; }
+            ncIfft(re, im);
+            for (i = 0; i < NC_N; i++) { out[s0 + i] += re[i] * NC_WIN[i]; if (ci === 0) wsum[s0 + i] += NC_WIN[i] * NC_WIN[i]; }
+          }
+          if (onProgress) onProgress((ci + fr / F) / nCh);
+          if (fr < F) setTimeout(step, 0); else resolve(out);
+        }
+        step();
+      });
+    }
+    var chain = Promise.resolve();
+    for (c = 0; c < nCh; c++) (function (ci) {
+      chain = chain.then(function () { return processChannel(ci); }).then(function (o) { outs[ci] = o; });
+    })(c);
+    return chain.then(function () {
+      /* measured noise level after cleaning, over the same quiet frames */
+      var afterAcc = 0;
+      for (var qi2 = 0; qi2 < quiet.length; qi2++) {
+        var s2 = quiet[qi2] * NC_HOP, a2 = 0;
+        for (c = 0; c < nCh; c++) { var dA = outs[c]; for (i = 0; i < NC_N; i += 2) { var w = wsum[s2 + i]; var vA = w > 1e-3 ? dA[s2 + i] / w : 0; a2 += vA * vA; } }
+        afterAcc += Math.sqrt(a2 / ((NC_N / 2) * nCh));
+      }
+      var afterRms = quiet.length ? afterAcc / quiet.length : 0;
+      var result = [], peak = 0;
+      for (c = 0; c < nCh; c++) {
+        var o = new Float32Array(len);
+        for (i = 0; i < len; i++) { var w2 = wsum[i + pad]; o[i] = w2 > 1e-3 ? outs[c][i + pad] / w2 : 0; if (Math.abs(o[i]) > peak) peak = Math.abs(o[i]); }
+        result.push(o);
+      }
+      if (peak > 0.98) { var sc = 0.98 / peak; for (c = 0; c < nCh; c++) for (i = 0; i < len; i++) result[c][i] *= sc; }
+      function toDb(x) { return x > 0 ? Math.round(20 * Math.log(x) / Math.LN10 * 10) / 10 : -100; }
+      return { channels: result, beforeDb: toDb(beforeRms), afterDb: toDb(afterRms) };
+    });
+  };
   function tVocalRemover(box) {
     var out = res(box);
     var file = h('input', { type: 'file', accept: 'audio/*' });
@@ -1562,6 +1936,56 @@
       });
     }));
     out.textContent = 'Removes low rumble and hum, evens out loud and quiet parts, and sets a healthy volume. For voice notes, songs and recordings.';
+  }
+  function tMp3NoiseCleaner(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'audio/*,.mp3,.wav,.m4a,.ogg,.opus,.flac' });
+    var strength = h('select');
+    [['light', 'Light — gentle, keeps the sound most natural'], ['medium', 'Medium — fan, hiss and hum (recommended)'], ['strong', 'Strong — hardest cleaning, may soften some detail']].forEach(function (o) {
+      var op = h('option', { value: o[0] }, o[1]); if (o[0] === 'medium') op.selected = true; strength.appendChild(op);
+    });
+    var buf = null, origName = 'recording';
+    var beforeWrap = h('div');
+    file.addEventListener('change', function () {
+      var f = file.files[0]; if (!f) return;
+      origName = (f.name || 'recording').replace(/\.[^.]+$/, '') || 'recording';
+      beforeWrap.innerHTML = ''; buf = null;
+      decodeFile(f, out, function (b) {
+        buf = b;
+        beforeWrap.appendChild(h('p', null, 'Before — your original recording (' + b.duration.toFixed(1) + ' seconds):'));
+        beforeWrap.appendChild(h('audio', { controls: 'controls', src: URL.createObjectURL(f), style: 'width:100%' }));
+        out.textContent = 'Ready. Pick a strength and tap "Remove the noise". Longer files take longer to clean.';
+      });
+    });
+    box.appendChild(field('Your audio file (MP3, WAV, M4A, OGG…)', file));
+    box.appendChild(beforeWrap);
+    box.appendChild(field('Cleaning strength', strength));
+    var cleanBtn = btn('Remove the noise', function () {
+      if (!buf) { out.textContent = 'Choose an audio file first.'; return; }
+      cleanBtn.disabled = true;
+      out.textContent = 'Cleaning… 0% — keep this tab open.';
+      var chans = [];
+      for (var c = 0; c < buf.numberOfChannels; c++) chans.push(buf.getChannelData(c));
+      TV.ncClean(chans, strength.value, function (p) { out.textContent = 'Cleaning… ' + Math.round(p * 100) + '% — keep this tab open.'; }).then(function (r) {
+        var ob = new OfflineAudioContext(buf.numberOfChannels, buf.length, buf.sampleRate).createBuffer(buf.numberOfChannels, buf.length, buf.sampleRate);
+        for (var c2 = 0; c2 < buf.numberOfChannels; c2++) ob.getChannelData(c2).set(r.channels[c2]);
+        var blob = wavBlob(ob), url = URL.createObjectURL(blob);
+        out.innerHTML = '';
+        out.appendChild(h('p', null, 'After — your cleaned recording:'));
+        out.appendChild(h('audio', { controls: 'controls', src: url, style: 'width:100%' }));
+        out.appendChild(btn('Download cleaned file (WAV)', function () { saveBlob(blob, origName + '-clean.wav'); }));
+        var red = Math.round((r.beforeDb - r.afterDb) * 10) / 10;
+        out.appendChild(h('p', null, red >= 2
+          ? 'Measured on your file: background noise went from ' + r.beforeDb + ' dB to ' + r.afterDb + ' dB — about ' + red + ' dB quieter. Listen to both and keep the one you like.'
+          : 'Measured on your file: the background noise level barely changed (' + r.beforeDb + ' dB → ' + r.afterDb + ' dB) — this recording was already fairly clean, or its noise keeps changing, which no cleaner can fully remove.'));
+        cleanBtn.disabled = false;
+      }).catch(function () {
+        out.textContent = 'Something went wrong while cleaning that file. Try a shorter file, or the Light strength.';
+        cleanBtn.disabled = false;
+      });
+    });
+    box.appendChild(cleanBtn);
+    out.textContent = 'Removes steady background noise — fan hum, hiss, air-conditioner and traffic drone — from your own recording. It works best when the noise stays the same from start to end. It cannot fully remove crowd noise, echoes, or sounds that keep changing. Everything is processed on this device — your file is never uploaded.';
   }
   function tMetronome(box) {
     var out = res(box);
@@ -1774,6 +2198,1016 @@
     out.textContent = 'Your photo is never uploaded anywhere — the design is made inside your browser, on your device.';
   }
 
+
+  /* ---------- designer batch (2026-12-24) ---------- */
+  function dataUrlBytes(u) {
+    var b = atob(u.split(',')[1]), arr = new Uint8Array(b.length), i;
+    for (i = 0; i < b.length; i++) arr[i] = b.charCodeAt(i);
+    return arr;
+  }
+  function swatchEl(hex, sub) {
+    var rgb = hexToRgb(hex), dark = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) < 110;
+    var d = h('div', { 'class': 'gq-sw', style: 'background:' + hex + ';color:' + (dark ? '#fff' : '#141414') }, hex.toUpperCase());
+    if (sub) d.appendChild(h('span', { style: 'display:block;font-weight:400;font-size:11px;opacity:.85' }, sub));
+    d.title = 'Tap to copy';
+    return d;
+  }
+
+  function tPhotoPalette(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'image/*' });
+    var count = h('select');
+    [5, 6, 8, 10].forEach(function (n) { var o = h('option', { value: n }, n + ' colours'); if (n === 6) o.selected = true; count.appendChild(o); });
+    var img = h('img', { style: 'max-width:100%;max-height:200px;border-radius:12px;display:none;margin-top:10px' });
+    var grid = h('div', { 'class': 'gq-swatches' });
+    var cur = [];
+    function run() {
+      if (!img.src) return;
+      var scale = Math.min(1, 400 / Math.max(img.naturalWidth, img.naturalHeight));
+      var cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(img.naturalWidth * scale)); cv.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      var cx = cv.getContext('2d'); cx.drawImage(img, 0, 0, cv.width, cv.height);
+      var data;
+      try { data = cx.getImageData(0, 0, cv.width, cv.height).data; } catch (e) { out.textContent = 'That image could not be read.'; return; }
+      cur = TV.quantize(data, parseInt(count.value, 10) || 6);
+      grid.innerHTML = '';
+      cur.forEach(function (c) {
+        var d = swatchEl(c.hex, 'RGB ' + c.r + ', ' + c.g + ', ' + c.b + ' · ' + c.share + '%');
+        d.addEventListener('click', function () { copyText(c.hex.toUpperCase(), out); });
+        grid.appendChild(d);
+      });
+      out.textContent = cur.length ? 'Tap any colour to copy its HEX code.' : 'No colours found in that image.';
+    }
+    file.addEventListener('change', function () {
+      var f = file.files[0]; if (!f) return;
+      if (img.src) URL.revokeObjectURL(img.src);
+      img.onload = function () { img.style.display = 'block'; run(); };
+      img.src = URL.createObjectURL(f);
+    });
+    count.addEventListener('change', run);
+    var row = h('div', { 'class': 'row' }); row.appendChild(field('Choose a photo', file)); row.appendChild(field('How many colours', count));
+    box.appendChild(row); box.appendChild(img); box.appendChild(grid);
+    var brow = h('div');
+    brow.appendChild(btn('Copy all HEX codes', function () {
+      if (!cur.length) { out.textContent = 'Choose a photo first.'; return; }
+      copyText(cur.map(function (c) { return c.hex.toUpperCase(); }).join(', '), out, 'All HEX codes copied.');
+    }));
+    brow.appendChild(btn('Copy as CSS variables', function () {
+      if (!cur.length) { out.textContent = 'Choose a photo first.'; return; }
+      var css = ':root {\n' + cur.map(function (c, i) { return '  --photo-colour-' + (i + 1) + ': ' + c.hex + ';'; }).join('\n') + '\n}';
+      copyText(css, out, 'CSS variables copied.');
+    }));
+    box.appendChild(brow);
+    out.textContent = 'Choose a photo — its main colours appear below. Your photo never leaves your device.';
+  }
+
+  function tSvgOptimizer(box) {
+    var out = res(box);
+    var ta = area(8); ta.placeholder = 'Paste your SVG code here…';
+    var file = h('input', { type: 'file', accept: '.svg,image/svg+xml' });
+    function chk(label, checked) {
+      var c = h('input', { type: 'checkbox' }); c.checked = checked;
+      var l = h('label', { style: 'display:flex;gap:8px;align-items:center;margin:6px 0' }); l.appendChild(c); l.appendChild(document.createTextNode(label));
+      return { el: l, box: c };
+    }
+    var cComments = chk('Remove comments', true), cMeta = chk('Remove editor junk (metadata, prolog, Inkscape leftovers)', true),
+        cWs = chk('Minify whitespace', true), cDims = chk('Remove width/height (keeps viewBox, makes it scale)', false);
+    var res2 = area(8); res2.readOnly = true; res2.placeholder = 'Optimised SVG appears here…';
+    var prev = h('img', { style: 'max-width:100%;max-height:220px;display:none;margin-top:10px;background:repeating-conic-gradient(#2a2f3a 0 25%, #20242e 0 50%) 0 0/24px 24px;border-radius:12px;padding:8px' });
+    var lastOut = '';
+    file.addEventListener('change', function () {
+      var f = file.files[0]; if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () { ta.value = String(rd.result || ''); };
+      rd.readAsText(f);
+    });
+    box.appendChild(field('Paste SVG code', ta));
+    box.appendChild(field('…or open an SVG file', file));
+    box.appendChild(cComments.el); box.appendChild(cMeta.el); box.appendChild(cWs.el); box.appendChild(cDims.el);
+    box.appendChild(btn('Optimise SVG', function () {
+      var r = TV.svgOptimize(ta.value, { comments: cComments.box.checked, metadata: cMeta.box.checked, whitespace: cWs.box.checked, dims: cDims.box.checked });
+      if (!r.ok) { out.textContent = r.err; prev.style.display = 'none'; lastOut = ''; return; }
+      lastOut = r.out; res2.value = r.out;
+      var pct = r.before ? Math.round((1 - r.after / r.before) * 100) : 0;
+      out.textContent = 'Done: ' + TV.fmtBytes(r.before) + ' → ' + TV.fmtBytes(r.after) + ' (' + (pct >= 0 ? '−' + pct + '%' : '+' + (-pct) + '%') + '). Preview below — check it looks right before using it.';
+      var url = URL.createObjectURL(new Blob([r.out], { type: 'image/svg+xml' }));
+      prev.onload = function () { URL.revokeObjectURL(url); };
+      prev.src = url; prev.style.display = 'block';
+    }));
+    box.appendChild(field('Optimised SVG', res2));
+    box.appendChild(prev);
+    var brow = h('div');
+    brow.appendChild(btn('Copy optimised SVG', function () { if (!lastOut) { out.textContent = 'Optimise first.'; return; } copyText(lastOut, out, 'Optimised SVG copied.'); }));
+    brow.appendChild(btn('Download optimised SVG', function () {
+      if (!lastOut) { out.textContent = 'Optimise first.'; return; }
+      var url = URL.createObjectURL(new Blob([lastOut], { type: 'image/svg+xml' }));
+      download(url, 'optimised.svg'); setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    }));
+    box.appendChild(brow);
+    out.textContent = 'Everything happens in your browser — your SVG is never uploaded.';
+  }
+
+  function tFavicon(box) {
+    var out = res(box);
+    var file = h('input', { type: 'file', accept: 'image/*' });
+    var sizes = [16, 32, 48, 180, 192, 512];
+    var previews = h('div', { style: 'display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end;margin-top:10px' });
+    var dlRow = h('div');
+    var snip = area(5); snip.readOnly = true;
+    var made = [];
+    file.addEventListener('change', function () {
+      var f = file.files[0]; if (!f) return;
+      fileToImg(f, function (img) {
+        made = []; previews.innerHTML = ''; dlRow.innerHTML = '';
+        var side = Math.min(img.width, img.height), sx = (img.width - side) / 2, sy = (img.height - side) / 2;
+        sizes.forEach(function (s) {
+          var cv = document.createElement('canvas'); cv.width = s; cv.height = s;
+          cv.getContext('2d').drawImage(img, sx, sy, side, side, 0, 0, s, s);
+          var url = cv.toDataURL('image/png');
+          made.push({ size: s, url: url });
+          var wrap = h('div', { style: 'text-align:center' });
+          var im = h('img', { src: url, style: 'width:' + Math.min(s, 64) + 'px;height:' + Math.min(s, 64) + 'px;image-rendering:auto;border-radius:8px;background:#20242e' });
+          wrap.appendChild(im); wrap.appendChild(h('p', { style: 'margin:4px 0;font-size:12px' }, s + '×' + s));
+          previews.appendChild(wrap);
+          dlRow.appendChild(btn('Download ' + s + '×' + s, function () { download(url, 'favicon-' + s + 'x' + s + '.png'); }));
+        });
+        dlRow.appendChild(btn('Download favicon.ico (16+32+48)', function () {
+          var pngs = made.filter(function (m) { return m.size <= 48; }).map(function (m) { return { size: m.size, data: dataUrlBytes(m.url) }; });
+          var blob = new Blob([TV.ico(pngs)], { type: 'image/x-icon' });
+          var url = URL.createObjectURL(blob); download(url, 'favicon.ico');
+          setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+        }));
+        snip.value = '<link rel="icon" type="image/x-icon" href="/favicon.ico">\n' +
+          '<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">\n' +
+          '<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">\n' +
+          '<link rel="apple-touch-icon" sizes="180x180" href="/favicon-180x180.png">';
+        out.textContent = 'Your favicons are ready below. A square picture works best — yours was centre-cropped to a square.';
+      });
+    });
+    box.appendChild(field('Choose a picture (a square logo works best)', file));
+    box.appendChild(previews); box.appendChild(dlRow);
+    box.appendChild(field('HTML code for your site', snip));
+    box.appendChild(btn('Copy HTML code', function () { if (!snip.value) { out.textContent = 'Choose a picture first.'; return; } copyText(snip.value, out, 'HTML code copied.'); }));
+    out.textContent = 'Your picture never leaves your device.';
+  }
+
+  function tPattern(box) {
+    var out = res(box);
+    var kind = h('select');
+    [['dots', 'Dots'], ['grid', 'Grid lines'], ['diagonal', 'Diagonal lines'], ['waves', 'Waves'], ['checker', 'Checkerboard'], ['plus', 'Plus signs']].forEach(function (k) { kind.appendChild(h('option', { value: k[0] }, k[1])); });
+    var fg = h('input', { type: 'color', value: '#ecc987' });
+    var bg = h('input', { type: 'color', value: '#121b31' });
+    var transp = h('input', { type: 'checkbox' });
+    var tile = h('input', { type: 'range', min: '12', max: '96', value: '36' });
+    var weight = h('input', { type: 'range', min: '1', max: '12', value: '3' });
+    var prev = h('div', { style: 'height:230px;border-radius:14px;border:1px solid rgba(255,255,255,.2);margin-top:10px' });
+    var code = h('p', { style: 'word-break:break-all' });
+    function cur() {
+      return TV.pattern(kind.value, { tile: parseInt(tile.value, 10), fg: fg.value, bg: transp.checked ? 'none' : bg.value, sw: parseInt(weight.value, 10), dot: Math.max(2, parseInt(weight.value, 10) * 1.6) });
+    }
+    function upd() {
+      var svg = cur(), uri = 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+      prev.style.backgroundImage = 'url("' + uri + '")'; prev.style.backgroundRepeat = 'repeat';
+      prev.style.backgroundColor = transp.checked ? 'transparent' : bg.value;
+      code.textContent = 'background-color: ' + (transp.checked ? 'transparent' : bg.value) + '; background-image: url("' + uri + '");';
+    }
+    [kind, fg, bg, transp, tile, weight].forEach(function (el) { el.addEventListener('input', upd); el.addEventListener('change', upd); });
+    box.appendChild(field('Pattern style', kind));
+    var r1 = h('div', { 'class': 'row' }); r1.appendChild(field('Pattern colour', fg)); r1.appendChild(field('Background colour', bg)); box.appendChild(r1);
+    var tl = h('label', { style: 'display:flex;gap:8px;align-items:center;margin:6px 0' }); tl.appendChild(transp); tl.appendChild(document.createTextNode('Transparent background')); box.appendChild(tl);
+    box.appendChild(field('Tile size', tile)); box.appendChild(field('Line / dot thickness', weight));
+    box.appendChild(prev); box.appendChild(code);
+    var brow = h('div');
+    brow.appendChild(btn('Copy CSS', function () { copyText(code.textContent, out); }));
+    brow.appendChild(btn('Download SVG tile', function () {
+      var url = URL.createObjectURL(new Blob([cur()], { type: 'image/svg+xml' }));
+      download(url, 'pattern-tile.svg'); setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    }));
+    brow.appendChild(btn('Download PNG tile (480px)', function () {
+      var svg = cur(), img = new Image();
+      img.onload = function () {
+        var cv = document.createElement('canvas'); cv.width = 480; cv.height = 480;
+        cv.getContext('2d').drawImage(img, 0, 0, 480, 480);
+        download(cv.toDataURL('image/png'), 'pattern-tile.png'); URL.revokeObjectURL(img.src);
+      };
+      img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    }));
+    box.appendChild(brow);
+    upd();
+    out.textContent = 'The tile repeats seamlessly — use it as a website or design background.';
+  }
+
+  function tTypeScale(box) {
+    var out = res(box);
+    var base = num({ step: 'any', value: '16', min: '8', max: '32' });
+    var ratio = h('select');
+    [[1.125, '1.125 — Major second (subtle)'], [1.2, '1.2 — Minor third'], [1.25, '1.25 — Major third'], [1.333, '1.333 — Perfect fourth'], [1.5, '1.5 — Perfect fifth'], [1.618, '1.618 — Golden ratio']].forEach(function (r) {
+      var o = h('option', { value: r[0] }, r[1]); if (r[0] === 1.25) o.selected = true; ratio.appendChild(o);
+    });
+    var table = h('div');
+    function upd() {
+      var b = parseFloat(base.value) || 16, r = parseFloat(ratio.value) || 1.25;
+      var steps = TV.typeScale(b, r);
+      table.innerHTML = '';
+      steps.slice().reverse().forEach(function (s) {
+        var row = h('div', { style: 'display:flex;gap:12px;align-items:baseline;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.08);flex-wrap:wrap' });
+        row.appendChild(h('span', { style: 'min-width:86px;font-weight:700' }, s.name));
+        row.appendChild(h('span', { style: 'min-width:130px;color:#9aa7ba;font-size:13px' }, s.px + ' px · ' + s.rem + ' rem'));
+        var sample = h('span', { style: 'font-size:' + Math.min(s.px, 52) + 'px;line-height:1.1' }, 'Design');
+        row.appendChild(sample);
+        table.appendChild(row);
+      });
+    }
+    [base, ratio].forEach(function (el) { el.addEventListener('input', upd); el.addEventListener('change', upd); });
+    var r1 = h('div', { 'class': 'row' }); r1.appendChild(field('Base size (px)', base)); r1.appendChild(field('Scale ratio', ratio)); box.appendChild(r1);
+    box.appendChild(table);
+    box.appendChild(btn('Copy as CSS variables', function () {
+      var b = parseFloat(base.value) || 16, r = parseFloat(ratio.value) || 1.25;
+      var names = { '-2': 'tiny', '-1': 'small', '0': 'body', '1': 'h6', '2': 'h5', '3': 'h4', '4': 'h3', '5': 'h2', '6': 'h1' };
+      var css = ':root {\n' + TV.typeScale(b, r).map(function (s) { return '  --font-' + names[String(s.step)] + ': ' + s.rem + 'rem;'; }).join('\n') + '\n}';
+      copyText(css, out, 'CSS variables copied.');
+    }));
+    upd();
+    out.textContent = 'A type scale keeps every heading size in proportion — pick a base and a ratio.';
+  }
+
+  function tTintsShades(box) {
+    var out = res(box);
+    var col = h('input', { type: 'color', value: '#cfa14f' });
+    var hexIn = txt({ value: '#cfa14f', maxlength: '7' });
+    var steps = h('select');
+    [5, 10].forEach(function (n) { var o = h('option', { value: n }, n + ' steps each way'); if (n === 10) o.selected = true; steps.appendChild(o); });
+    var strip = h('div', { 'class': 'gq-swatches' });
+    var cur = null;
+    function upd() {
+      var hex = col.value, n = parseInt(steps.value, 10) || 10;
+      cur = TV.tintsShades(hex, n);
+      strip.innerHTML = '';
+      var all = cur.shades.slice().reverse().concat([hex]).concat(cur.tints);
+      all.forEach(function (hx, i) {
+        var isBase = hx === hex && i === cur.shades.length;
+        var d = swatchEl(hx, isBase ? 'BASE' : '');
+        if (isBase) d.style.outline = '3px solid #fff';
+        d.addEventListener('click', function () { copyText(hx.toUpperCase(), out); });
+        strip.appendChild(d);
+      });
+      out.textContent = 'Tap any colour to copy its HEX code.';
+    }
+    col.addEventListener('input', function () { hexIn.value = col.value; upd(); });
+    hexIn.addEventListener('input', function () {
+      var v = hexIn.value.trim(); if (/^#[0-9a-fA-F]{6}$/.test(v)) { col.value = v; upd(); }
+    });
+    steps.addEventListener('change', upd);
+    var r1 = h('div', { 'class': 'row' }); r1.appendChild(field('Base colour', col)); r1.appendChild(field('HEX code', hexIn)); r1.appendChild(field('Steps', steps)); box.appendChild(r1);
+    box.appendChild(strip);
+    box.appendChild(btn('Copy as CSS variables', function () {
+      if (!cur) return;
+      var css = ':root {\n  --base: ' + cur.base + ';\n' +
+        cur.shades.map(function (s, i) { return '  --shade-' + (i + 1) + ': ' + s + ';'; }).join('\n') + '\n' +
+        cur.tints.map(function (t, i) { return '  --tint-' + (i + 1) + ': ' + t + ';'; }).join('\n') + '\n}';
+      copyText(css, out, 'CSS variables copied.');
+    }));
+    upd();
+  }
+
+  function tRadius(box) {
+    var out = res(box);
+    var defs = [30, 70, 70, 30, 30, 30, 70, 70];
+    var names = ['Top-left (across)', 'Top-right (across)', 'Bottom-right (across)', 'Bottom-left (across)', 'Top-left (down)', 'Top-right (down)', 'Bottom-right (down)', 'Bottom-left (down)'];
+    var sliders = defs.map(function (v) { var s = h('input', { type: 'range', min: '0', max: '100', value: v }); return s; });
+    var stage = h('div', { style: 'display:flex;justify-content:center;padding:18px;background:repeating-conic-gradient(#2a2f3a 0 25%, #20242e 0 50%) 0 0/24px 24px;border-radius:14px;margin-top:10px' });
+    var blob = h('div', { style: 'width:210px;height:210px;background:linear-gradient(135deg,#f0d79a,#cfa14f 55%,#7c5a1e)' });
+    stage.appendChild(blob);
+    var code = h('p');
+    function vals() { return sliders.map(function (s) { return parseInt(s.value, 10); }); }
+    function upd() { var css = TV.blobRadius(vals()); blob.style.borderRadius = css; code.textContent = 'border-radius: ' + css + ';'; }
+    sliders.forEach(function (s, i) { s.addEventListener('input', upd); box.appendChild(field(names[i], s)); });
+    box.appendChild(stage); box.appendChild(code);
+    var brow = h('div');
+    brow.appendChild(btn('Copy CSS', function () { copyText(code.textContent, out); }));
+    brow.appendChild(btn('Random blob', function () {
+      sliders.forEach(function (s) { s.value = 15 + Math.floor(Math.random() * 75); }); upd();
+    }));
+    box.appendChild(brow);
+    upd();
+    out.textContent = 'Move the eight sliders to shape the blob — the CSS updates live.';
+  }
+
+  function tSvgToPng(box) {
+    var out = res(box);
+    var ta = area(6); ta.placeholder = 'Paste SVG code here (or open a file below)…';
+    var file = h('input', { type: 'file', accept: '.svg,image/svg+xml' });
+    var width = num({ value: '1024', min: '16', max: '8192', step: '1' });
+    var bgSel = h('select');
+    ['Transparent', 'White', 'Black', 'Custom colour'].forEach(function (s) { bgSel.appendChild(h('option', null, s)); });
+    var bgCol = h('input', { type: 'color', value: '#121b31' });
+    var prev = h('img', { style: 'max-width:100%;display:none;margin-top:10px;background:repeating-conic-gradient(#2a2f3a 0 25%, #20242e 0 50%) 0 0/24px 24px;border-radius:12px' });
+    var lastUrl = '';
+    file.addEventListener('change', function () {
+      var f = file.files[0]; if (!f) return;
+      var rd = new FileReader(); rd.onload = function () { ta.value = String(rd.result || ''); }; rd.readAsText(f);
+    });
+    var r1 = h('div', { 'class': 'row' }); r1.appendChild(field('Output width (px)', width)); r1.appendChild(field('Background', bgSel)); r1.appendChild(field('Custom background', bgCol)); box.appendChild(r1);
+    box.appendChild(field('SVG code', ta)); box.appendChild(field('…or open an SVG file', file));
+    box.appendChild(btn('Convert to PNG', function () {
+      var src = ta.value.trim();
+      if (!/<svg[\s>]/i.test(src)) { out.textContent = 'Paste a complete SVG first.'; return; }
+      var w = Math.max(16, Math.min(8192, parseInt(width.value, 10) || 1024));
+      var img = new Image();
+      img.onload = function () {
+        var nw = img.naturalWidth || img.width, nh = img.naturalHeight || img.height;
+        if (!nw || !nh) { out.textContent = 'That SVG has no size or viewBox, so it cannot be sized. Add a viewBox in an editor and try again.'; return; }
+        var cv = document.createElement('canvas'); cv.width = w; cv.height = Math.max(1, Math.round(w * nh / nw));
+        var cx = cv.getContext('2d');
+        if (bgSel.value !== 'Transparent') { cx.fillStyle = bgSel.value === 'White' ? '#ffffff' : bgSel.value === 'Black' ? '#000000' : bgCol.value; cx.fillRect(0, 0, cv.width, cv.height); }
+        cx.drawImage(img, 0, 0, cv.width, cv.height);
+        URL.revokeObjectURL(img.src);
+        if (lastUrl) URL.revokeObjectURL(lastUrl);
+        cv.toBlob(function (b) {
+          if (!b) { out.textContent = 'Conversion failed in this browser.'; return; }
+          lastUrl = URL.createObjectURL(b);
+          prev.src = lastUrl; prev.style.display = 'block';
+          out.textContent = 'Done: ' + cv.width + '×' + cv.height + ' PNG, ' + TV.fmtBytes(b.size) + '. Use the Download button below.';
+        }, 'image/png');
+      };
+      img.onerror = function () { out.textContent = 'That SVG could not be drawn — check the code is complete and valid.'; };
+      img.src = URL.createObjectURL(new Blob([src], { type: 'image/svg+xml' }));
+    }));
+    box.appendChild(prev);
+    box.appendChild(btn('Download PNG', function () {
+      if (!lastUrl) { out.textContent = 'Convert first, then download.'; return; }
+      download(lastUrl, 'converted.png');
+    }));
+    out.textContent = 'Your SVG never leaves your device.';
+  }
+
+  /* ---------- file transfer (peer-to-peer, 2026-12-24) ---------- */
+  var FT_CHUNK = 65536, FT_WINDOW = 1048576, FT_ACK_EVERY = 8;
+  var FT_ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
+  function ftCode() {
+    var a = 'abcdefghjkmnpqrstuvwxyz23456789', s = '', r = new Uint32Array(6), i;
+    if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(r); else for (i = 0; i < 6; i++) r[i] = Math.floor(Math.random() * 4294967296);
+    for (i = 0; i < 6; i++) s += a[r[i] % a.length];
+    return s;
+  }
+  function ftEncode(obj) {
+    return btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function ftDecode(str) {
+    var b = String(str).trim().replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    while (b.length % 4) b += '=';
+    return JSON.parse(decodeURIComponent(escape(atob(b))));
+  }
+  function ftIceDone(pc) {
+    return new Promise(function (res) {
+      if (pc.iceGatheringState === 'complete') return res();
+      var to = setTimeout(res, 5000);
+      pc.addEventListener('icegatheringstatechange', function () {
+        if (pc.iceGatheringState === 'complete') { clearTimeout(to); res(); }
+      });
+    });
+  }
+  function ftNormalise(d, t) {
+    if (typeof d === 'string') { try { var o = JSON.parse(d); if (o && o.t && t.onCtl) t.onCtl(o); } catch (e) {} }
+    else if (d instanceof ArrayBuffer) { if (t.onBin) t.onBin(d); }
+    else if (typeof Blob !== 'undefined' && d instanceof Blob) { d.arrayBuffer().then(function (b) { if (t.onBin) t.onBin(b); }); }
+    else if (d && typeof d === 'object' && d.t) { if (t.onCtl) t.onCtl(d); }
+    else if (d && d.buffer instanceof ArrayBuffer) { if (t.onBin) t.onBin(d.buffer.slice(d.byteOffset || 0, (d.byteOffset || 0) + d.byteLength)); }
+  }
+  function ftPeerTransport(conn) {
+    var t = {
+      onCtl: null, onBin: null, onClose: null,
+      sendCtl: function (o) { try { conn.send(o); } catch (e) {} },
+      sendBin: function (b) { try { conn.send(b); } catch (e) {} },
+      close: function () { try { conn.close(); } catch (e) {} }
+    };
+    conn.on('data', function (d) { ftNormalise(d, t); });
+    conn.on('close', function () { if (t.onClose) t.onClose(); });
+    return t;
+  }
+  function ftDcTransport(dc) {
+    var t = {
+      onCtl: null, onBin: null, onClose: null,
+      sendCtl: function (o) { try { dc.send(JSON.stringify(o)); } catch (e) {} },
+      sendBin: function (b) { try { dc.send(b); } catch (e) {} },
+      close: function () { try { dc.close(); } catch (e) {} }
+    };
+    dc.onmessage = function (e) { ftNormalise(e.data, t); };
+    dc.onclose = function () { if (t.onClose) t.onClose(); };
+    return t;
+  }
+  function ftPump(sendBin, file, getAcked, onProgress, isDead) {
+    var offset = 0;
+    function step() {
+      if (isDead() || offset >= file.size) return;
+      if (offset - getAcked() >= FT_WINDOW) { setTimeout(step, 30); return; }
+      var slice = file.slice(offset, offset + FT_CHUNK);
+      slice.arrayBuffer().then(function (buf) {
+        if (isDead()) return;
+        sendBin(buf);
+        offset += buf.byteLength;
+        onProgress(offset);
+        step();
+      }, function () { if (!isDead()) setTimeout(step, 60); });
+    }
+    step();
+    return { done: function () { return offset >= file.size; }, sent: function () { return offset; } };
+  }
+  function ftAttachSender(t, file, ui) {
+    var acked = 0, metaSent = false, dead = false, t0 = 0, pump = null, iv = null;
+    var handle = { cancel: function () { dead = true; if (iv) clearInterval(iv); t.close(); } };
+    ui.status('Connected! Waiting for the receiving side to be ready…');
+    t.onBin = function () {};
+    t.onCtl = function (m) {
+      if (!m || dead) return;
+      if (m.t === 'hello' && !metaSent) {
+        metaSent = true;
+        t.sendCtl({ t: 'meta', name: file.name, size: file.size, type: file.type || 'application/octet-stream' });
+        ui.status('The other side can see the file. Starting…');
+      } else if (m.t === 'ready') {
+        if (pump) return;
+        t0 = Date.now();
+        ui.status('Sending… keep this page open until it finishes.');
+        pump = ftPump(function (b) { t.sendBin(b); }, file, function () { return acked; },
+          function (sent) { ui.progress(sent, acked, file.size, t0); }, function () { return dead; });
+        iv = setInterval(function () {
+          if (dead) { clearInterval(iv); return; }
+          if (pump.done()) { clearInterval(iv); t.sendCtl({ t: 'fin' }); ui.progress(file.size, acked, file.size, t0); }
+        }, 120);
+      } else if (m.t === 'ack') {
+        acked = Math.max(acked, m.bytes || 0);
+        ui.progress(pump ? pump.sent() : 0, acked, file.size, t0);
+      } else if (m.t === 'got') {
+        dead = true; if (iv) clearInterval(iv);
+        ui.success();
+      }
+    };
+    t.onClose = function () {
+      if (!dead) { dead = true; if (iv) clearInterval(iv); ui.error('The connection closed before the file finished. Keep both pages open and try again.'); }
+    };
+    return handle;
+  }
+  function ftAttachReceiver(t, ui) {
+    var meta = null, parts = [], received = 0, sinceAck = 0, finished = false;
+    function finish() {
+      if (finished || !meta) return;
+      finished = true;
+      var blob = new Blob(parts, { type: meta.type || 'application/octet-stream' });
+      parts = [];
+      t.sendCtl({ t: 'got' });
+      ui.download(blob, meta);
+    }
+    t.onCtl = function (m) {
+      if (!m) return;
+      if (m.t === 'meta') {
+        meta = m; parts = []; received = 0; sinceAck = 0; finished = false;
+        ui.fileInfo(m);
+        ui.status('Receiving… keep this page open.');
+        t.sendCtl({ t: 'ready' });
+      } else if (m.t === 'fin') {
+        if (meta && received >= meta.size) finish();
+      }
+    };
+    t.onBin = function (buf) {
+      if (!meta || finished) return;
+      parts.push(buf); received += buf.byteLength; sinceAck++;
+      ui.progress(received, meta.size);
+      if (sinceAck >= FT_ACK_EVERY || received >= meta.size) { sinceAck = 0; t.sendCtl({ t: 'ack', bytes: received }); }
+      if (received >= meta.size) finish();
+    };
+    t.onClose = function () {
+      if (!finished) ui.error('The connection closed before the file arrived completely. Ask the sender to make a fresh link and try again.');
+    };
+    t.sendCtl({ t: 'hello' });
+  }
+  function ftProgressEls() {
+    var wrap = h('div', { style: 'display:none;margin-top:10px' });
+    var barWrap = h('div', { 'class': 'ft-bar' }), bar = h('i');
+    barWrap.appendChild(bar);
+    var text = h('p', { style: 'margin:6px 0;font-size:14px' });
+    wrap.appendChild(barWrap); wrap.appendChild(text);
+    return {
+      el: wrap,
+      show: function () { wrap.style.display = 'block'; },
+      hide: function () { wrap.style.display = 'none'; },
+      set: function (frac, msg) { bar.style.width = Math.max(0, Math.min(100, Math.round(frac * 100))) + '%'; text.textContent = msg; }
+    };
+  }
+  function ftSenderUI(st, er, prog) {
+    var t0 = 0;
+    return {
+      status: function (m) { st.textContent = m; er.textContent = ''; },
+      error: function (m) { er.textContent = m; },
+      progress: function (sent, acked, size, start) {
+        prog.show();
+        if (start) t0 = start;
+        var el = t0 ? (Date.now() - t0) / 1000 : 0;
+        var speed = el > 1 && sent > 0 ? ' · ' + TV.fmtBytes(sent / el) + '/s' : '';
+        prog.set(size ? sent / size : 0, 'Sent ' + Math.round((size ? sent / size : 0) * 100) + '% (' + TV.fmtBytes(sent) + ' of ' + TV.fmtBytes(size) + ') · Confirmed by the other side: ' + Math.round((size ? acked / size : 0) * 100) + '%' + speed);
+      },
+      success: function () { st.textContent = '✅ Sent! The other person has the whole file. You can close this page now.'; }
+    };
+  }
+  function ftReceiverUI(st, er, prog, info, dlWrap) {
+    return {
+      status: function (m) { st.textContent = m; er.textContent = ''; },
+      error: function (m) { er.textContent = m; },
+      fileInfo: function (m) {
+        info.style.display = 'block';
+        info.innerHTML = '';
+        info.appendChild(h('p', { style: 'margin:0;font-weight:700' }, '📄 ' + m.name));
+        info.appendChild(h('p', { style: 'margin:4px 0' }, 'Size: ' + TV.fmtBytes(m.size) + (m.type ? ' · Type: ' + m.type : '')));
+        prog.show(); prog.set(0, 'Starting…');
+      },
+      progress: function (got, size) {
+        prog.show();
+        prog.set(size ? got / size : 0, 'Received ' + Math.round((size ? got / size : 0) * 100) + '% (' + TV.fmtBytes(got) + ' of ' + TV.fmtBytes(size) + ')');
+      },
+      download: function (blob, m) {
+        st.textContent = '✅ The whole file has arrived. Save it now — nothing is kept after you close this page.';
+        prog.set(1, 'Complete: ' + TV.fmtBytes(blob.size));
+        dlWrap.innerHTML = '';
+        var url = URL.createObjectURL(blob);
+        var a = h('a', { href: url, download: m.name, 'class': 'btn', style: 'display:inline-block;text-decoration:none' }, '⬇ Download ' + m.name + ' (' + TV.fmtBytes(blob.size) + ')');
+        dlWrap.appendChild(a);
+        dlWrap.style.display = 'block';
+      }
+    };
+  }
+
+  function tFileTransfer(box) {
+    var hasPeer = typeof window.Peer === 'function';
+    var note = h('div', { 'class': 'ft-note' });
+    note.appendChild(h('p', null, '📡 Your file travels directly from this device to the other person\u2019s device — it is never uploaded to, or stored on, any server. Gearqo only helps the two browsers find each other.'));
+    note.appendChild(h('p', null, '⏰ Both people must keep this page open at the same time. If either page closes, the transfer stops.'));
+    note.appendChild(h('p', null, '🔑 Share the link or code only with the person you mean to send to — anyone who has it can receive the file while your page is open.'));
+    note.appendChild(h('p', null, 'Honest limits: the whole file is held in memory on both devices while it moves. Files up to a few hundred MB are usually fine; a file over about 1–2 GB can fail on a phone or a low-memory computer — for those, a cable or a shared drive is still the safer choice. Speed depends on both connections.'));
+    box.appendChild(note);
+
+    var tabs = h('div', { 'class': 'ft-tabs' });
+    var tabSend = h('button', { type: 'button', 'class': 'ft-tab on' }, '📤 Send a file');
+    var tabRecv = h('button', { type: 'button', 'class': 'ft-tab' }, '📥 Receive a file');
+    tabs.appendChild(tabSend); tabs.appendChild(tabRecv);
+    box.appendChild(tabs);
+    var sendPanel = h('div'), recvPanel = h('div'); recvPanel.hidden = true;
+    box.appendChild(sendPanel); box.appendChild(recvPanel);
+    function showTab(send) {
+      tabSend.classList.toggle('on', send); tabRecv.classList.toggle('on', !send);
+      sendPanel.hidden = !send; recvPanel.hidden = send;
+    }
+    tabSend.addEventListener('click', function () { showTab(true); });
+    tabRecv.addEventListener('click', function () { showTab(false); });
+
+    /* ---------- SEND ---------- */
+    var curFile = null;
+    var drop = h('div', { 'class': 'ft-drop' }, 'Tap here to choose a file, or drop a file onto this box');
+    var fileIn = h('input', { type: 'file', style: 'display:none' });
+    var fileInfo = h('p', { style: 'font-weight:700' });
+    drop.addEventListener('click', function () { fileIn.click(); });
+    drop.addEventListener('dragover', function (e) { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', function () { drop.classList.remove('over'); });
+    drop.addEventListener('drop', function (e) {
+      e.preventDefault(); drop.classList.remove('over');
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
+    });
+    fileIn.addEventListener('change', function () { if (fileIn.files[0]) setFile(fileIn.files[0]); });
+    function setFile(f) {
+      curFile = f;
+      fileInfo.textContent = '📄 ' + f.name + ' — ' + TV.fmtBytes(f.size);
+      sErr.textContent = ''; mErr.textContent = '';
+    }
+    sendPanel.appendChild(drop); sendPanel.appendChild(fileIn); sendPanel.appendChild(fileInfo);
+
+    var sStatus = h('p', { 'class': 'ft-status' }), sErr = h('p', { 'class': 'ft-err' });
+    var sProg = ftProgressEls();
+    var createBtn = btn('Create my share link', startPeerSend);
+    var linkWrap = h('div', { style: 'display:none;margin-top:8px' });
+    var bigCode = h('div', { 'class': 'ft-code' });
+    var linkIn = h('input', { type: 'text', readonly: 'readonly' });
+    var copyRow = h('div'); copyRow.appendChild(btn('Copy link', function () { copyText(linkIn.value, sStatus, 'Link copied — send it to the other person.'); }));
+    linkWrap.appendChild(h('p', { style: 'margin:6px 0' }, 'Send this link to the other person (WhatsApp, email, anything):'));
+    linkWrap.appendChild(field('Share link', linkIn)); linkWrap.appendChild(copyRow);
+    linkWrap.appendChild(h('p', { style: 'margin:10px 0 2px' }, '…or tell them this code to type on this page:'));
+    linkWrap.appendChild(bigCode);
+    var cancelBtn = btn('Cancel transfer', function () { if (sendHandle) sendHandle.cancel(); if (peer) { try { peer.destroy(); } catch (e) {} } sStatus.textContent = 'Cancelled. Create a new link to try again.'; sProg.hide(); });
+    linkWrap.appendChild(cancelBtn);
+    sendPanel.appendChild(createBtn); sendPanel.appendChild(linkWrap);
+    sendPanel.appendChild(sProg.el); sendPanel.appendChild(sStatus); sendPanel.appendChild(sErr);
+    var sUI = ftSenderUI(sStatus, sErr, sProg);
+    var peer = null, sendHandle = null, idRetries = 0;
+    function pageUrl() { return location.href.split('#')[0]; }
+    function startPeerSend() {
+      if (!curFile) { sErr.textContent = 'Choose a file first.'; return; }
+      if (!hasPeer) { sErr.textContent = 'The automatic link service could not be loaded (your network may be blocking it). Use the backup code way below — it needs no service at all.'; return; }
+      if (peer) { try { peer.destroy(); } catch (e) {} }
+      sProg.hide(); sErr.textContent = '';
+      var code = ftCode();
+      peer = new Peer('gearqo-ft-' + code);
+      peer.on('open', function () {
+        linkIn.value = pageUrl() + '#c=' + code;
+        bigCode.textContent = code.toUpperCase();
+        linkWrap.style.display = 'block';
+        sStatus.textContent = 'Your link is live. Waiting for the other person to open it… keep this page open.';
+      });
+      peer.on('connection', function (conn) {
+        conn.on('open', function () {
+          if (!curFile) { sErr.textContent = 'Choose the file again, then ask them to reconnect.'; return; }
+          sendHandle = ftAttachSender(ftPeerTransport(conn), curFile, sUI);
+        });
+      });
+      peer.on('error', function (e) {
+        if (e.type === 'unavailable-id' && idRetries < 2) { idRetries++; startPeerSend(); return; }
+        if (e.type === 'peer-unavailable') return;
+        sErr.textContent = 'The link service hit a problem (' + e.type + '). Check your internet, or use the backup code way below.';
+      });
+      peer.on('disconnected', function () { try { peer.reconnect(); } catch (e) {} });
+    }
+
+    /* send — backup code way */
+    var sDet = h('details', { style: 'margin-top:16px' });
+    sDet.appendChild(h('summary', { style: 'cursor:pointer;font-weight:700' }, 'Backup: connect with codes instead (no link, no service)'));
+    var mStatus = h('p', { 'class': 'ft-status' }), mErr = h('p', { 'class': 'ft-err' });
+    var mProg = ftProgressEls();
+    var offerTa = area(4); offerTa.readOnly = true; offerTa.placeholder = 'Your connection code appears here…';
+    var answerTa = area(4); answerTa.placeholder = 'Paste the other person\u2019s reply code here…';
+    var mpc = null, mSendBtn = null, mHandle = null, mTransport = null;
+    sDet.appendChild(h('p', null, 'Step 1: tap “Create connection code” and send the long code to the other person. Step 2: they open this page, choose Receive → backup way, and send you a reply code. Step 3: paste their reply code here and connect, then send the file.'));
+    sDet.appendChild(btn('Create connection code', function () {
+      mErr.textContent = '';
+      try {
+        if (mpc) { try { mpc.close(); } catch (e) {} }
+        mpc = new RTCPeerConnection(FT_ICE);
+        var dc = mpc.createDataChannel('gearqo-file');
+        dc.binaryType = 'arraybuffer';
+        dc.onopen = function () {
+          mTransport = ftDcTransport(dc);
+          mStatus.textContent = 'Connected! Now tap “Send the file”.';
+          if (mSendBtn) mSendBtn.disabled = false;
+        };
+        dc.onclose = function () { mStatus.textContent = 'Connection closed.'; };
+        mpc.createOffer().then(function (o) { return mpc.setLocalDescription(o); }).then(function () { return ftIceDone(mpc); }).then(function () {
+          offerTa.value = ftEncode(mpc.localDescription);
+          mStatus.textContent = 'Connection code ready — send it to the other person, then wait for their reply code.';
+        }).catch(function () { mErr.textContent = 'Could not create a connection code in this browser.'; });
+      } catch (e) { mErr.textContent = 'This browser does not support direct connections.'; }
+    }));
+    sDet.appendChild(field('Your connection code (send this)', offerTa));
+    sDet.appendChild(btn('Copy connection code', function () { if (!offerTa.value) { mErr.textContent = 'Create the code first.'; return; } copyText(offerTa.value, mStatus, 'Connection code copied.'); }));
+    sDet.appendChild(field('Their reply code (paste here)', answerTa));
+    sDet.appendChild(btn('Connect with reply code', function () {
+      if (!mpc) { mErr.textContent = 'Create your connection code first.'; return; }
+      try {
+        var ans = ftDecode(answerTa.value);
+        mpc.setRemoteDescription(ans).then(function () { mStatus.textContent = 'Connecting…'; }).catch(function () { mErr.textContent = 'That reply code could not be used — check it was copied fully.'; });
+      } catch (e) { mErr.textContent = 'That reply code does not look right — check it was copied fully.'; }
+    }));
+    mSendBtn = btn('Send the file', function () {
+      if (!curFile) { mErr.textContent = 'Choose a file at the top first.'; return; }
+      if (!mTransport) { mErr.textContent = 'Not connected yet — finish the code steps above.'; return; }
+      mHandle = ftAttachSender(mTransport, curFile, ftSenderUI(mStatus, mErr, mProg));
+    });
+    mSendBtn.disabled = true;
+    sDet.appendChild(mSendBtn);
+    sDet.appendChild(mProg.el); sDet.appendChild(mStatus); sDet.appendChild(mErr);
+    sendPanel.appendChild(sDet);
+
+    /* ---------- RECEIVE ---------- */
+    var rStatus = h('p', { 'class': 'ft-status' }), rErr = h('p', { 'class': 'ft-err' });
+    var rProg = ftProgressEls();
+    var rInfo = h('div', { style: 'display:none;margin-top:10px' });
+    var rDl = h('div', { style: 'display:none;margin-top:10px' });
+    var rUI = ftReceiverUI(rStatus, rErr, rProg, rInfo, rDl);
+    var codeIn = txt({ placeholder: 'e.g. K7M2QX', style: 'text-transform:uppercase' });
+    var rPeer = null, rTimer = null;
+    recvPanel.appendChild(h('p', null, 'The sender gives you a link or a 6-letter code. Open the link (the code fills itself in), or type the code here, then tap Connect. Keep this page open until the file arrives.'));
+    recvPanel.appendChild(field('Sender\u2019s code', codeIn));
+    recvPanel.appendChild(btn('Connect', function () {
+      var code = codeIn.value.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (code.length < 4) { rErr.textContent = 'Type the 6-letter code from the sender.'; return; }
+      if (!hasPeer) { rErr.textContent = 'The automatic link service could not be loaded. Use the backup code way below — it needs no service at all.'; return; }
+      if (rPeer) { try { rPeer.destroy(); } catch (e) {} }
+      rErr.textContent = ''; rInfo.style.display = 'none'; rDl.style.display = 'none'; rProg.hide();
+      rStatus.textContent = 'Connecting…';
+      rPeer = new Peer();
+      var gotMeta = false;
+      rPeer.on('open', function () {
+        var conn = rPeer.connect('gearqo-ft-' + code, { reliable: true });
+        conn.on('open', function () {
+          rStatus.textContent = 'Connected — waiting for the file…';
+          var t = ftPeerTransport(conn);
+          var ui2 = Object.create(rUI);
+          var origFile = rUI.fileInfo;
+          ui2.fileInfo = function (m) { gotMeta = true; origFile(m); };
+          ftAttachReceiver(t, ui2);
+          clearTimeout(rTimer);
+          rTimer = setTimeout(function () {
+            if (!gotMeta) rErr.textContent = 'Connected, but no file arrived. Ask the sender to check their page is still open with the file chosen.';
+          }, 25000);
+        });
+        conn.on('error', function () { rErr.textContent = 'The connection failed. Check the code and try again.'; });
+      });
+      rPeer.on('error', function (e) {
+        if (e.type === 'peer-unavailable') rErr.textContent = 'That code is not live. Check the code, and make sure the sender still has their page open — then try again.';
+        else rErr.textContent = 'Could not connect (' + e.type + '). Check your internet, or use the backup code way below.';
+      });
+    }));
+    recvPanel.appendChild(rProg.el); recvPanel.appendChild(rInfo); recvPanel.appendChild(rDl);
+    recvPanel.appendChild(rStatus); recvPanel.appendChild(rErr);
+
+    /* receive — backup code way */
+    var rDet = h('details', { style: 'margin-top:16px' });
+    rDet.appendChild(h('summary', { style: 'cursor:pointer;font-weight:700' }, 'Backup: connect with codes instead (no link, no service)'));
+    var rmStatus = h('p', { 'class': 'ft-status' }), rmErr = h('p', { 'class': 'ft-err' });
+    var rmProg = ftProgressEls();
+    var rmInfo = h('div', { style: 'display:none;margin-top:10px' });
+    var rmDl = h('div', { style: 'display:none;margin-top:10px' });
+    var rmUI = ftReceiverUI(rmStatus, rmErr, rmProg, rmInfo, rmDl);
+    var offerIn = area(4); offerIn.placeholder = 'Paste the sender\u2019s connection code here…';
+    var replyTa = area(4); replyTa.readOnly = true; replyTa.placeholder = 'Your reply code appears here…';
+    var rpc = null;
+    rDet.appendChild(h('p', null, 'Paste the sender\u2019s connection code, create your reply code, and send the reply code back to them. When they connect and send, the file arrives here.'));
+    rDet.appendChild(field('Sender\u2019s connection code', offerIn));
+    rDet.appendChild(btn('Create my reply code', function () {
+      rmErr.textContent = '';
+      try {
+        var offer = ftDecode(offerIn.value);
+        if (rpc) { try { rpc.close(); } catch (e) {} }
+        rpc = new RTCPeerConnection(FT_ICE);
+        rpc.ondatachannel = function (ev) {
+          var dc = ev.channel;
+          dc.binaryType = 'arraybuffer';
+          dc.onopen = function () {
+            rmStatus.textContent = 'Connected — waiting for the file…';
+            ftAttachReceiver(ftDcTransport(dc), rmUI);
+          };
+        };
+        rpc.setRemoteDescription(offer).then(function () { return rpc.createAnswer(); }).then(function (a) { return rpc.setLocalDescription(a); }).then(function () { return ftIceDone(rpc); }).then(function () {
+          replyTa.value = ftEncode(rpc.localDescription);
+          rmStatus.textContent = 'Reply code ready — send it back to the sender.';
+        }).catch(function () { rmErr.textContent = 'That connection code could not be used — check it was copied fully.'; });
+      } catch (e) { rmErr.textContent = 'That connection code does not look right — check it was copied fully.'; }
+    }));
+    rDet.appendChild(field('Your reply code (send this back)', replyTa));
+    rDet.appendChild(btn('Copy reply code', function () { if (!replyTa.value) { rmErr.textContent = 'Create the reply code first.'; return; } copyText(replyTa.value, rmStatus, 'Reply code copied.'); }));
+    rDet.appendChild(rmProg.el); rDet.appendChild(rmInfo); rDet.appendChild(rmDl);
+    rDet.appendChild(rmStatus); rDet.appendChild(rmErr);
+    recvPanel.appendChild(rDet);
+
+    /* arriving from a share link */
+    var m = /#c=([a-z0-9]{4,})/i.exec(location.hash || '');
+    if (m) {
+      codeIn.value = m[1].toUpperCase();
+      showTab(false);
+      rStatus.textContent = 'A file is being shared with you — tap Connect to receive it.';
+    }
+    if (!hasPeer) {
+      sStatus.textContent = 'Note: the automatic link service did not load on this device — the backup code way (below, in each tab) still works and needs no service.';
+    }
+  }
+  /* ---------- business / accounts tools ---------- */
+  function escHtml(s) { return String(s == null ? '' : s).replace(/</g, '&lt;'); }
+  function docTable(itemsText) {
+    var rows = String(itemsText || '').split('\n').filter(Boolean), sub = 0, body = '';
+    rows.forEach(function (l) {
+      var p = l.split(','), q = parseFloat(p[p.length - 2]) || 0, rt = parseFloat(p[p.length - 1]) || 0, d = p.slice(0, p.length - 2).join(',');
+      var tot = q * rt; sub += tot;
+      body += '<tr><td style="padding:6px;border-bottom:1px solid #ddd">' + escHtml(d) + '</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">' + q + '</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">' + rt.toFixed(2) + '</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">' + tot.toFixed(2) + '</td></tr>';
+    });
+    return { sub: sub, body: body, count: rows.length };
+  }
+  function tQuotation(box) {
+    var out = res(box);
+    var seller = h('input', { type: 'text', placeholder: 'Your business name' });
+    var buyer = h('input', { type: 'text', placeholder: 'Customer name' });
+    var qno = h('input', { type: 'text', placeholder: 'e.g. Q-2026-014' });
+    var qdate = h('input', { type: 'date' }); qdate.value = new Date().toISOString().slice(0, 10);
+    var valid = h('input', { type: 'date' });
+    var items = h('textarea', { rows: '5', placeholder: 'One item per line: Description, Qty, Rate\nExample:\nWebsite design, 1, 3000\nHosting setup, 1, 500' });
+    var disc = num({ placeholder: 'Discount % (0 if none)', step: 'any', value: '0' });
+    var tax = num({ placeholder: 'Tax / VAT % (0 if none)', step: 'any', value: '5' });
+    var notes = h('input', { type: 'text', placeholder: 'e.g. 50% advance, balance on delivery' });
+    box.appendChild(field('From (your business)', seller)); box.appendChild(field('Prepared for (customer)', buyer));
+    box.appendChild(field('Quotation number', qno)); box.appendChild(field('Date', qdate)); box.appendChild(field('Valid until', valid));
+    box.appendChild(field('Items', items)); box.appendChild(field('Discount %', disc)); box.appendChild(field('Tax / VAT %', tax)); box.appendChild(field('Notes / terms (optional)', notes));
+    box.appendChild(btn('Create quotation', function () {
+      var t = docTable(items.value);
+      if (!t.sub && !t.count) { out.textContent = 'Add at least one item line like "Website design, 1, 3000".'; return; }
+      var dAmt = t.sub * (parseFloat(disc.value) || 0) / 100;
+      var taxed = t.sub - dAmt, tx = taxed * (parseFloat(tax.value) || 0) / 100, total = taxed + tx;
+      var meta = 'From: <b>' + escHtml(seller.value) + '</b> · Prepared for: <b>' + escHtml(buyer.value) + '</b>' + (qno.value ? ' · No: ' + escHtml(qno.value) : '') + ' · Date: ' + (qdate.value ? new Date(qdate.value + 'T00:00:00').toLocaleDateString('en-GB') : '') + (valid.value ? ' · <b>Valid until: ' + new Date(valid.value + 'T00:00:00').toLocaleDateString('en-GB') + '</b>' : '');
+      var sums = 'Subtotal: ' + t.sub.toFixed(2) + (dAmt ? '<br>Discount: −' + dAmt.toFixed(2) : '') + '<br>Tax / VAT: ' + tx.toFixed(2) + '<br><b style="font-size:17px">Total: ' + total.toFixed(2) + '</b>';
+      out.innerHTML = '<div style="background:#fff;color:#152030;border-radius:12px;padding:22px;font-family:Arial,sans-serif"><h1 style="margin:0;color:#0b2a5b">QUOTATION</h1><p style="margin:4px 0;font-size:13px">' + meta + '</p><table style="width:100%;border-collapse:collapse;font-size:14px;margin-top:10px"><tr><th style="text-align:left;padding:6px;border-bottom:2px solid #0b2a5b">Item</th><th style="text-align:right;padding:6px;border-bottom:2px solid #0b2a5b">Qty</th><th style="text-align:right;padding:6px;border-bottom:2px solid #0b2a5b">Rate</th><th style="text-align:right;padding:6px;border-bottom:2px solid #0b2a5b">Amount</th></tr>' + t.body + '</table><p style="text-align:right;font-size:14px;margin:10px 0 0">' + sums + '</p>' + (notes.value ? '<p style="font-size:13px;margin:12px 0 0">Notes: ' + escHtml(notes.value) + '</p>' : '') + '<p style="font-size:12px;color:#667;margin:10px 0 0">This is an estimate, not a tax invoice. Prices hold until the validity date above.</p></div>';
+    }));
+    box.appendChild(btn('Print / Save as PDF', function () { window.print(); }));
+    out.textContent = 'Fill the boxes and tap Create quotation. Discount is applied first, then tax on the discounted amount — the standard way quotes are totalled.';
+  }
+  function tReceipt(box) {
+    var out = res(box);
+    var seller = h('input', { type: 'text', placeholder: 'Your business name' });
+    var rno = h('input', { type: 'text', placeholder: 'e.g. R-1042' });
+    var rdate = h('input', { type: 'date' }); rdate.value = new Date().toISOString().slice(0, 10);
+    var from = h('input', { type: 'text', placeholder: 'Who paid you' });
+    var amt = num({ placeholder: 'Amount received', step: 'any' });
+    var curr = h('input', { type: 'text', value: 'AED' });
+    var method = h('select'); ['Cash', 'Card', 'Bank transfer', 'Cheque'].forEach(function (o) { method.appendChild(h('option', null, o)); });
+    var ref = h('input', { type: 'text', placeholder: 'Cheque no. / transfer ref (optional)' });
+    var forWhat = h('input', { type: 'text', placeholder: 'e.g. Advance for website project' });
+    box.appendChild(field('Your business', seller)); box.appendChild(field('Receipt number', rno)); box.appendChild(field('Date', rdate));
+    box.appendChild(field('Received from', from)); box.appendChild(field('Amount', amt)); box.appendChild(field('Currency', curr));
+    box.appendChild(field('Payment method', method)); box.appendChild(field('Reference (optional)', ref)); box.appendChild(field('For (payment towards)', forWhat));
+    box.appendChild(btn('Create receipt', function () {
+      var a = parseFloat(amt.value);
+      if (!(a > 0)) { out.textContent = 'Enter the amount received.'; return; }
+      var whole = Math.floor(a), fils = Math.round((a - whole) * 100);
+      if (fils === 100) { whole += 1; fils = 0; }
+      var words = escHtml(curr.value || 'AED') + ' ' + TV.numWords(whole) + (fils ? ' and ' + fils + '/100' : '') + ' Only';
+      var meta = (seller.value ? '<b>' + escHtml(seller.value) + '</b>' : '') + (rno.value ? ' · Receipt No: ' + escHtml(rno.value) : '') + ' · Date: ' + (rdate.value ? new Date(rdate.value + 'T00:00:00').toLocaleDateString('en-GB') : '');
+      out.innerHTML = '<div style="background:#fff;color:#152030;border-radius:12px;padding:22px;font-family:Arial,sans-serif"><h1 style="margin:0;color:#0b2a5b">RECEIPT</h1><p style="margin:4px 0;font-size:13px">' + meta + '</p><p style="font-size:15px;margin:14px 0 6px">Received with thanks from <b>' + escHtml(from.value) + '</b></p><p style="font-size:15px;margin:6px 0">the sum of <b>' + words + '</b></p>' + (forWhat.value ? '<p style="font-size:14px;margin:6px 0">For: ' + escHtml(forWhat.value) + '</p>' : '') + '<p style="font-size:14px;margin:6px 0">Payment method: ' + escHtml(method.value) + (ref.value ? ' · Ref: ' + escHtml(ref.value) : '') + '</p><p style="text-align:right;font-size:18px;margin:14px 0 0"><b>' + escHtml(curr.value || 'AED') + ' ' + a.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</b></p><p style="font-size:12px;color:#667;margin:16px 0 0">Signature: ______________________</p></div>';
+    }));
+    box.appendChild(btn('Print / Save as PDF', function () { window.print(); }));
+    out.textContent = 'Fill the boxes and tap Create receipt — the amount is written out in words automatically, like a proper accounts receipt.';
+  }
+  function tBizLoan(box) {
+    var out = res(box);
+    var amt = num({ placeholder: 'Loan amount', step: 'any', value: '500000' });
+    var rate = num({ placeholder: 'Annual interest rate %', step: 'any', value: '6' });
+    var months = num({ placeholder: 'Term (months)', step: '1', value: '36' });
+    var fee = num({ placeholder: 'Processing fee % (0 if none)', step: 'any', value: '1' });
+    box.appendChild(field('Loan amount', amt)); box.appendChild(field('Interest rate (% per year)', rate)); box.appendChild(field('Term (months)', months)); box.appendChild(field('Processing fee %', fee));
+    box.appendChild(btn('Calculate EMI', function () {
+      var L = TV.bizLoan(parseFloat(amt.value), parseFloat(rate.value), parseFloat(months.value), parseFloat(fee.value));
+      if (!L) { out.textContent = 'Enter the loan amount and term.'; return; }
+      var rows = '';
+      L.years.forEach(function (y) { rows += '<tr><td style="padding:6px;border-bottom:1px solid #ddd">Year ' + y.year + '</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">' + fmt(y.principal) + '</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">' + fmt(y.interest) + '</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">' + fmt(y.balance) + '</td></tr>'; });
+      out.innerHTML = '';
+      ['Monthly EMI: ' + fmt(L.emi),
+       'Processing fee (one-time): ' + fmt(L.fee),
+       'Total interest: ' + fmt(L.interest),
+       'Total repayment (EMI × term): ' + fmt(L.total),
+       'Total cost including fee: ' + fmt(L.grandTotal)].forEach(function (t) { out.appendChild(h('p', null, t)); });
+      var tbl = h('table', { style: 'width:100%;border-collapse:collapse;font-size:14px;margin-top:8px' });
+      tbl.innerHTML = '<tr><th style="text-align:left;padding:6px;border-bottom:2px solid #cfa14f">Period</th><th style="text-align:right;padding:6px;border-bottom:2px solid #cfa14f">Principal paid</th><th style="text-align:right;padding:6px;border-bottom:2px solid #cfa14f">Interest paid</th><th style="text-align:right;padding:6px;border-bottom:2px solid #cfa14f">Balance left</th></tr>' + rows;
+      out.appendChild(tbl);
+      out.appendChild(h('p', null, 'Estimate for a standard reducing-balance business loan. Your bank\u2019s exact figures can differ slightly with fees and insurance.'));
+    }));
+  }
+  function tGratuity(box) {
+    var out = res(box);
+    var totalSal = num({ placeholder: 'Total monthly salary', step: 'any', value: '8000' });
+    var basicSal = num({ placeholder: 'Basic salary (monthly, from contract)', step: 'any', value: '4800' });
+    var start = h('input', { type: 'date' });
+    var end = h('input', { type: 'date' }); end.value = new Date().toISOString().slice(0, 10);
+    box.appendChild(field('Total monthly salary', totalSal)); box.appendChild(field('Basic salary (monthly)', basicSal));
+    box.appendChild(field('Job start date', start)); box.appendChild(field('Last working day', end));
+    box.appendChild(btn('Calculate salary figures & gratuity', function () {
+      var tot = parseFloat(totalSal.value), bas = parseFloat(basicSal.value);
+      if (!(tot > 0 && bas > 0)) { out.textContent = 'Enter both salary figures.'; return; }
+      if (!start.value || !end.value) { out.textContent = 'Pick the start and end dates.'; return; }
+      var sd = new Date(start.value + 'T00:00:00'), ed = new Date(end.value + 'T00:00:00');
+      if (ed <= sd) { out.textContent = 'The last working day must be after the start date.'; return; }
+      var svc = TV.age(sd, ed), yearsFloat = svc.years + svc.months / 12 + svc.days / 365;
+      var g = TV.gratuity(bas, yearsFloat);
+      var ls = [
+        'Annual package: ' + fmt(tot * 12) + ' · Daily rate (÷30): ' + fmt(tot / 30) + ' · Hourly (÷30 days, 8 hrs): ' + fmt(tot / 240),
+        'Service: ' + svc.years + ' years, ' + svc.months + ' months, ' + svc.days + ' days'
+      ];
+      if (!g.eligible) ls.push('End-of-service gratuity: none — UAE gratuity starts after 1 full year of service.');
+      else {
+        ls.push('Gratuity days earned: ' + g.days + ' days of basic salary (21 days/year for the first 5 years, 30 days/year after that)');
+        ls.push('Daily basic wage: ' + fmt(bas / 30));
+        ls.push('Estimated gratuity: ' + fmt(g.amount) + (g.capped ? ' (capped at 2 years\u2019 basic salary, the legal maximum)' : ''));
+      }
+      ls.push('Estimate only, based on the UAE Labour Law end-of-service rules on basic salary. Your final figure is confirmed by your employer / MOHRE and can differ with contract type and unpaid leave.');
+      lines(out, ls);
+    }));
+  }
+  function tLatePay(box) {
+    var out = res(box);
+    var amt = num({ placeholder: 'Invoice amount', step: 'any', value: '10000' });
+    var due = h('input', { type: 'date' });
+    var paid = h('input', { type: 'date' }); paid.value = new Date().toISOString().slice(0, 10);
+    var rate = num({ placeholder: 'Late fee rate %', step: 'any', value: '12' });
+    var period = h('select'); ['per year', 'per month'].forEach(function (o) { period.appendChild(h('option', null, o)); });
+    box.appendChild(field('Invoice amount', amt)); box.appendChild(field('Due date', due)); box.appendChild(field('Payment date (today if still unpaid)', paid));
+    box.appendChild(field('Late payment rate %', rate)); box.appendChild(field('Rate period', period));
+    box.appendChild(btn('Calculate late interest', function () {
+      var a = parseFloat(amt.value);
+      if (!(a > 0)) { out.textContent = 'Enter the invoice amount.'; return; }
+      if (!due.value || !paid.value) { out.textContent = 'Pick both dates.'; return; }
+      var days = Math.round((new Date(paid.value + 'T00:00:00') - new Date(due.value + 'T00:00:00')) / 86400000);
+      if (days <= 0) { lines(out, ['Not overdue — the payment date is on or before the due date.', 'Amount due: ' + fmt(a)]); return; }
+      var annual = (parseFloat(rate.value) || 0) * (period.value === 'per month' ? 12 : 1);
+      var L = TV.lateInterest(a, annual, days);
+      lines(out, ['Days overdue: ' + days, 'Interest rate used: ' + annual + '% per year (simple interest, no compounding)', 'Late interest: ' + fmt(L.interest), 'Total now due: ' + fmt(L.total), 'Note: only charge late fees your contract or invoice terms actually allow — this is a calculation aid, not legal advice.']);
+    }));
+  }
+  function tExpenses(box) {
+    var out = res(box);
+    var KEY = 'gearqo-expense-tracker-v1', entries = [];
+    try { entries = JSON.parse(localStorage.getItem(KEY) || '[]'); if (!Array.isArray(entries)) entries = []; } catch (e) { entries = []; }
+    function save() { try { localStorage.setItem(KEY, JSON.stringify(entries)); } catch (e) {} }
+    var dIn = h('input', { type: 'date' }); dIn.value = new Date().toISOString().slice(0, 10);
+    var desc = h('input', { type: 'text', placeholder: 'e.g. Office rent — December' });
+    var cat = h('select'); ['Rent', 'Salaries & Wages', 'Supplies & Materials', 'Transport', 'Marketing', 'Utilities', 'Equipment', 'Food & Hospitality', 'Other'].forEach(function (o) { cat.appendChild(h('option', null, o)); });
+    var amt = num({ placeholder: 'Amount', step: 'any' });
+    var month = h('input', { type: 'month' }); month.value = new Date().toISOString().slice(0, 7);
+    box.appendChild(field('Date', dIn)); box.appendChild(field('Description', desc)); box.appendChild(field('Category', cat)); box.appendChild(field('Amount', amt));
+    box.appendChild(btn('Add expense', function () {
+      var a = parseFloat(amt.value);
+      if (!dIn.value || !(a > 0)) { out.textContent = 'Pick a date and enter an amount above 0.'; return; }
+      entries.push({ d: dIn.value, t: desc.value.trim() || 'Expense', c: cat.value, a: a });
+      entries.sort(function (x, y) { return x.d < y.d ? -1 : 1; });
+      save(); desc.value = ''; amt.value = '';
+      month.value = dIn.value.slice(0, 7);
+      render();
+    }));
+    box.appendChild(field('Show month', month));
+    month.addEventListener('change', render);
+    var row = h('div');
+    row.appendChild(btn('Download CSV (this month)', function () {
+      var list = entries.filter(function (e) { return e.d.slice(0, 7) === month.value; });
+      download('data:text/csv;charset=utf-8,' + encodeURIComponent(TV.expCsv(list)), 'expenses-' + month.value + '.csv');
+    }));
+    row.appendChild(btn('Clear all data', function () {
+      if (window.confirm('Delete ALL saved expenses from this browser? Export a CSV first if you need them.')) { entries = []; save(); render(); }
+    }));
+    box.appendChild(row);
+    function render() {
+      out.innerHTML = '';
+      var list = entries.map(function (e, i) { return { e: e, i: i }; }).filter(function (x) { return x.e.d.slice(0, 7) === month.value; });
+      if (!entries.length) { out.textContent = 'No expenses saved yet. Add your first one above — entries are saved only in this browser on this device, nothing is uploaded.'; return; }
+      if (!list.length) { out.textContent = 'No expenses in ' + month.value + '. Pick another month or add one above.'; return; }
+      var tbl = h('table', { style: 'width:100%;border-collapse:collapse;font-size:14px' });
+      var thead = h('tr');
+      ['Date', 'Description', 'Category', 'Amount', ''].forEach(function (t, ix) { var th = h('th', { style: 'text-align:' + (ix === 3 ? 'right' : 'left') + ';padding:6px;border-bottom:2px solid #cfa14f' }, t); thead.appendChild(th); });
+      tbl.appendChild(thead);
+      list.forEach(function (x) {
+        var tr = h('tr');
+        [x.e.d, x.e.t, x.e.c].forEach(function (v) { tr.appendChild(h('td', { style: 'padding:6px;border-bottom:1px solid #333' }, v)); });
+        tr.appendChild(h('td', { style: 'padding:6px;border-bottom:1px solid #333;text-align:right' }, fmt(parseFloat(x.e.a) || 0)));
+        var td = h('td', { style: 'padding:6px;border-bottom:1px solid #333;text-align:right' });
+        var del = h('button', { 'class': 'btn', type: 'button' }, '✕');
+        del.addEventListener('click', function () { entries.splice(x.i, 1); save(); render(); });
+        td.appendChild(del); tr.appendChild(td); tbl.appendChild(tr);
+      });
+      out.appendChild(tbl);
+      var tot = TV.expTotals(list.map(function (x) { return x.e; }));
+      out.appendChild(h('p', null, 'Total for ' + month.value + ': ' + fmt(tot.total) + ' across ' + list.length + ' entries'));
+      var parts = Object.keys(tot.byCat).sort().map(function (c) { return c + ': ' + fmt(tot.byCat[c]); });
+      out.appendChild(h('p', null, 'By category — ' + parts.join(' · ')));
+      out.appendChild(h('p', null, 'Saved only in this browser (localStorage) — clearing browser data deletes these entries, so export a CSV for your records.'));
+    }
+    render();
+  }
+  function tDiscountTax(box) {
+    var price = num({ placeholder: 'e.g. 1050', step: 'any' }), disc = num({ placeholder: 'e.g. 10', step: 'any', value: '0' }), tax = num({ placeholder: 'e.g. 5', step: 'any', value: '5' });
+    var mode = h('select'); ['Price excludes tax', 'Price includes tax'].forEach(function (o) { mode.appendChild(h('option', null, o)); });
+    var row = h('div', { 'class': 'row' });
+    row.appendChild(field('Price', price)); row.appendChild(field('Discount (%)', disc)); row.appendChild(field('Tax / VAT (%)', tax)); row.appendChild(field('Shelf price is', mode));
+    var r = res(box);
+    function upd() {
+      var P = TV.priceCalc(parseFloat(price.value), parseFloat(disc.value), parseFloat(tax.value), mode.selectedIndex === 1);
+      if (!P) { r.textContent = 'Enter a price to see the full breakdown.'; return; }
+      var ls = [];
+      if (mode.selectedIndex === 1) ls.push('Price before tax (taken out of the shelf price): ' + fmt(P.startNet));
+      ls.push('Discount: −' + fmt(P.discountAmt));
+      ls.push('Price after discount (before tax): ' + fmt(P.afterDiscount));
+      ls.push('Tax: +' + fmt(P.taxAmt));
+      ls.push('Customer pays: ' + fmt(P.final));
+      lines(r, ls);
+    }
+    [price, disc, tax].forEach(function (i) { i.addEventListener('input', upd); });
+    mode.addEventListener('change', upd);
+    box.appendChild(row); upd();
+  }
+  function tRoi(box) {
+    var out = res(box);
+    var inv = num({ placeholder: 'Money invested', step: 'any', value: '50000' });
+    var ret = num({ placeholder: 'Money returned / final value', step: 'any', value: '75000' });
+    var yrs = num({ placeholder: 'Period (years) — for annualised return', step: 'any', value: '2' });
+    box.appendChild(field('Invested', inv)); box.appendChild(field('Returned', ret)); box.appendChild(field('Period (years)', yrs));
+    box.appendChild(btn('Calculate ROI', function () {
+      var R = TV.roi(parseFloat(inv.value), parseFloat(ret.value), parseFloat(yrs.value));
+      if (!R) { out.textContent = 'Enter what you invested and what came back.'; return; }
+      var ls = [(R.gain >= 0 ? 'Gain: +' : 'Loss: ') + fmt(R.gain), 'Return on investment (ROI): ' + R.pct + '%'];
+      if (R.annualised !== null) ls.push('Annualised return: ' + R.annualised + '% per year');
+      ls.push('ROI compares money out vs money back only — it does not count your time or running costs unless you included them in the figures.');
+      lines(out, ls);
+    }));
+  }
+  function tDayRate(box) {
+    var out = res(box);
+    var target = num({ placeholder: 'Target income per month', step: 'any', value: '15000' });
+    var days = num({ placeholder: 'Billable days per month', step: 'any', value: '20' });
+    var buffer = num({ placeholder: 'Buffer for tax & expenses %', step: 'any', value: '20' });
+    box.appendChild(field('Target take-home (per month)', target)); box.appendChild(field('Billable days per month', days)); box.appendChild(field('Buffer % (tax, software, unpaid admin time)', buffer));
+    box.appendChild(btn('Calculate my rate', function () {
+      var D = TV.dayRate(parseFloat(target.value), parseFloat(days.value), parseFloat(buffer.value));
+      if (!D) { out.textContent = 'Enter your target income and billable days.'; return; }
+      lines(out, ['You must bill per month: ' + fmt(D.need), 'Day rate: ' + fmt(D.day), 'Hourly rate (8-hour day): ' + fmt(D.hour), 'Weekly rate (5 billable days): ' + fmt(D.week), 'Billable days are the days you can actually charge a client — most freelancers and small agencies manage 15–22 a month after admin, marketing and holidays.']);
+    }));
+  }
+
   /* ---------- dispatch ---------- */
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
@@ -1791,12 +3225,12 @@
     'image-to-pdf': tImgToPdf, 'pdf-to-image': tPdfToImg,
     'calendar': tCalendar, 'translator': tTranslator, 'currency-converter': tCurrency, 'country-capital-finder': tCapital,
     'concrete-mix-calculator': tConcreteMix, 'brick-calculator': tBrick, 'concrete-volume-calculator': tConcreteVol, 'steel-weight-calculator': tSteelWeight, 'tile-calculator': tTiles, 'ohms-law-calculator': tOhmsLaw, 'voltage-drop-calculator': tVoltageDrop, 'power-converter': tPowerConvert, 'torque-converter': tTorque,
-    'color-palette-generator': tPalette, 'gradient-generator': tGradient, 'contrast-checker': tContrast, 'aspect-ratio-calculator': tAspect, 'image-color-picker': tImgColorPicker, 'lorem-ipsum-generator': tLorem, 'px-to-rem-converter': tPxRem, 'box-shadow-generator': tShadow,
+    'color-palette-generator': tPalette, 'gradient-generator': tGradient, 'contrast-checker': tContrast, 'aspect-ratio-calculator': tAspect, 'image-color-picker': tImgColorPicker, 'lorem-ipsum-generator': tLorem, 'px-to-rem-converter': tPxRem, 'box-shadow-generator': tShadow, 'file-transfer': tFileTransfer, 'photo-palette': tPhotoPalette, 'svg-optimizer': tSvgOptimizer, 'favicon-generator': tFavicon, 'pattern-generator': tPattern, 'type-scale-calculator': tTypeScale, 'tints-and-shades': tTintsShades, 'border-radius-generator': tRadius, 'svg-to-png': tSvgToPng,
     'uuid-generator': tUuid, 'timestamp-converter': tTimestamp, 'resume-builder': tResume, 'cover-letter-generator': tCoverLetter, 'salary-converter': tSalary, 'date-calculator': tDateCalc,
-    'gpa-calculator': tGpa, 'study-timer': tStudyTimer, 'quadratic-solver': tQuadratic, 'roman-numeral-converter': tRoman, 'gst-vat-calculator': tGst, 'profit-margin-calculator': tMargin, 'break-even-calculator': tBreakeven, 'invoice-generator': tInvoice, 'golden-hour-calculator': tGoldenHour, 'depth-of-field-calculator': tDof, 'print-size-calculator': tPrintSize, 'rule-500-calculator': t500Rule,
+    'gpa-calculator': tGpa, 'study-timer': tStudyTimer, 'quadratic-solver': tQuadratic, 'roman-numeral-converter': tRoman, 'gst-vat-calculator': tGst, 'profit-margin-calculator': tMargin, 'break-even-calculator': tBreakeven, 'invoice-generator': tInvoice, 'quotation-maker': tQuotation, 'receipt-maker': tReceipt, 'business-loan-calculator': tBizLoan, 'uae-gratuity-calculator': tGratuity, 'late-payment-calculator': tLatePay, 'expense-tracker': tExpenses, 'discount-tax-calculator': tDiscountTax, 'roi-calculator': tRoi, 'day-rate-calculator': tDayRate, 'golden-hour-calculator': tGoldenHour, 'depth-of-field-calculator': tDof, 'print-size-calculator': tPrintSize, 'rule-500-calculator': t500Rule,
     'youtube-money-calculator': tYtMoney, 'hashtag-generator': tHashtags, 'video-file-size-calculator': tVideoSize, 'upload-time-calculator': tUploadTime, 'slow-motion-calculator': tSlowMo, 'film-storage-calculator': tFilmStorage, 'call-sheet-generator': tCallSheet, 'shot-list-generator': tShotList,
     'document-scanner': tScanner, 'notes': tNotes, 'code-snippets': tSnippets, 'document-redaction': tRedact,
-    'vocal-remover': tVocalRemover, 'audio-trimmer': tAudioTrimmer, 'audio-speed-changer': tSpeedChanger, 'audio-enhancer': tAudioEnhancer, 'metronome': tMetronome,
+    'vocal-remover': tVocalRemover, 'audio-trimmer': tAudioTrimmer, 'audio-speed-changer': tSpeedChanger, 'audio-enhancer': tAudioEnhancer, 'mp3-noise-cleaner': tMp3NoiseCleaner, 'metronome': tMetronome,
     'image-upscaler': tImageUpscaler, 'video-enhancer': tVideoEnhancer, 'status-photo-maker': tStatusMaker
   };
   function init() {
