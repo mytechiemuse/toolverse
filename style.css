@@ -359,3 +359,27 @@ input[type=month]{min-height:48px}
 .dentry .de-y{flex:1 1 96px}
 .dentry .de-sep{color:#8fa3c8;font-weight:700}
 .dentry select.de-ap{margin-top:0;width:auto;flex:0 0 88px;min-width:0}
+
+/* ===== hero owner banner (2026-12-24) ===== */
+/* The hero art is now the owner's own full black-and-gold banner (engineer/director/photographer left, doctors/chef/businesswoman right, 7 gold tool icons across the top, empty black centre), used AS-IS — no crop, no recolours — embedded as a WebP data URI in index.html. Layout: on wide screens (>=1240px) the banner is in normal flow and defines the hero height, and the brand + headline + subtext + search sit over its empty black centre; below 1240px the banner shows full-width and the text flows underneath it on the same black background. GOLD RULE (owner, 2026-12-24): gold is reserved for the GEARQO logo and its logo text only (.brandbig + header .logo) — the headline is clean bright white, and the rotating "Try it now" phrase is white too. Motion: one very slow, subtle scale on the banner image (transform ONLY, 1 -> 1.018, alternate); the old hero-fx glow/sheen layer is hidden so nothing else moves; fully static under prefers-reduced-motion. */
+.hero{background:#000;padding:0;border-bottom:1px solid rgba(236,201,135,.25)}
+.hero-art{position:relative;inset:auto;width:100%;height:auto;opacity:1}
+.hero-art img{width:100%;height:auto;object-fit:contain;object-position:50% 50%;display:block;transform-origin:50% 45%;animation:heroBannerZoom 26s ease-in-out infinite alternate}
+.hero-art::after{display:none}
+.hero .hero-fx{display:none}
+.hero .w{position:relative;z-index:1;padding:30px 20px 44px}
+.hero h1{background:linear-gradient(180deg,#ffffff,#edf1f9);-webkit-background-clip:text;background-clip:text;color:transparent;filter:none}
+.hero h1 .h1a{background:linear-gradient(180deg,#ffffff,#edf1f9);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p{color:#d9e0f2}
+.hm-txt{color:#fff}
+@keyframes heroBannerZoom{from{transform:scale(1)}to{transform:scale(1.018)}}
+@media (prefers-reduced-motion:reduce){.hero-art img{animation:none}}
+@media (min-width:1240px){
+.hero .w{position:absolute;top:23%;bottom:4%;left:0;right:0;max-width:860px;margin:0 auto;padding:0 20px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.hero .brandbig{font-size:clamp(38px,3.6vw,60px);margin-bottom:4px}
+.hero h1{font-size:clamp(1.8rem,2.9vw,2.9rem);line-height:1.12;margin:0 0 10px}
+.hero p{max-width:470px;margin:0 0 16px;text-shadow:0 1px 10px rgba(0,0,0,.85),0 0 3px rgba(0,0,0,.9)}
+.hero .hero-motion{margin:0 0 12px}
+.hero .sbar{width:min(500px,100%)}
+.hero input{padding:13px 20px 13px 48px}
+}
