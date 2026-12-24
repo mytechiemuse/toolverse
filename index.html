@@ -136,9 +136,9 @@ upd();
 .viewback[hidden]{display:none!important}
 .vback{width:40px;height:40px;border:none;background:none;color:#ecc987;font-size:29px;font-weight:800;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0 0 3px;margin-left:-10px}
 </style>
-<div id="pwaBar"><div class="t">📲 Get the <b>Gearqo</b> app — Completely Free, no Play Store needed</div><button class="go" id="pwaGo">Install</button><button class="x" id="pwaX" aria-label="Close">✕</button></div>
+<div id="pwaBar"><div class="t">📲 Get the <b>Gearqo</b> app — Completely Free, no Play Store needed<span style="display:block;margin-top:3px;font-size:12.5px;line-height:1.45;color:#b9bfc9">100% free. It only adds this website as an app on your phone — nothing else will be installed. No sign-up, remove anytime.</span></div><button class="go" id="pwaGo">Install</button><button class="x" id="pwaX" aria-label="Close">✕</button></div>
 <button id="pwaPill"><span class="pill-badge"><svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" fill="none" stroke="#171106" stroke-width="1.8"/><circle cx="12" cy="10.8" r="3.1" fill="none" stroke="#171106" stroke-width="1.8"/><circle cx="12" cy="10.8" r="1.05" fill="#171106"/><rect x="10.4" y="18.4" width="3.2" height="1.4" rx="0.7" fill="#171106"/></svg></span><span class="pill-txt">Get the Gearqo App</span></button>
-<div id="pwaHelp"><div class="card"><h3>Get the Gearqo app — Completely Free</h3><p id="pwaHelpTxt"></p><button class="cl" id="pwaHelpClose">Close</button></div></div>
+<div id="pwaHelp"><div class="card"><h3>Get the Gearqo app — Completely Free</h3><p id="pwaHelpTxt"></p><p style="font-size:12.5px;line-height:1.5;color:#a9adb6;margin:10px 0 0">100% free. It only adds this website as an app on your phone — nothing else will be installed. No sign-up, remove anytime.</p><button class="cl" id="pwaHelpClose">Close</button></div></div>
 <script>
 (function(){var KEY='gearqo-install-dismissed',dp=null,bar=document.getElementById('pwaBar'),pill=document.getElementById('pwaPill'),help=document.getElementById('pwaHelp'),txt=document.getElementById('pwaHelpTxt');
 var standalone=window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone;
