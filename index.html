@@ -82,7 +82,19 @@ var max=bar.scrollWidth-bar.clientWidth,x=bar.scrollLeft;
 prev.hidden=!(x>4);
 next.hidden=!(x<max-4);
 }
-function step(d){bar.scrollBy({left:d*Math.round(bar.clientWidth*0.7),behavior:'smooth'});}
+function starts(){
+var br=bar.getBoundingClientRect(),pad=parseFloat(getComputedStyle(bar).paddingLeft)||0,links=bar.querySelectorAll('a'),out=[],i;
+for(i=0;i<links.length;i++){out.push(Math.round(links[i].getBoundingClientRect().left-br.left+bar.scrollLeft-pad));}
+return out;
+}
+function step(d){
+var max=bar.scrollWidth-bar.clientWidth,x=bar.scrollLeft,st=starts(),t=null,i;
+if(d>0){for(i=0;i<st.length;i++){if(st[i]>x+2){t=st[i];break;}}}
+else{for(i=st.length-1;i>=0;i--){if(st[i]<x-2){t=st[i];break;}}}
+if(t===null){t=d>0?max:0;}
+t=Math.max(0,Math.min(max,t));
+bar.scrollTo({left:t,behavior:'smooth'});
+}
 prev.addEventListener('click',function(){step(-1);});
 next.addEventListener('click',function(){step(1);});
 bar.addEventListener('scroll',upd,{passive:true});
