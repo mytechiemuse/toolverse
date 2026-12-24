@@ -87,11 +87,11 @@ section h2{font-size:1.1rem;margin:0 0 12px;padding:9px 13px;background:#0d1526;
 
 /* Tab-bar scroll arrows (2026-12-24): edge lanes are constant gutters on the scroll container, so the first/last tab is never parked under an arrow and visibility toggles never shift the scroll range */
 .tabwrap{position:relative}
-.tabbar{padding:2px 44px 12px}
-.tabarrow{position:absolute;top:2px;width:34px;height:34px;border-radius:50%;border:1px solid rgba(207,161,79,.55);background:#10131a;color:#ecc987;font-size:22px;font-weight:700;line-height:1;cursor:pointer;z-index:5;display:flex;align-items:center;justify-content:center;padding:0 0 2px;box-shadow:0 4px 14px rgba(0,0,0,.45)}
+.tabbar{padding:2px 50px 12px}
+.tabarrow{position:absolute;top:0;width:40px;height:40px;border-radius:50%;border:1px solid #8a6a25;background:linear-gradient(180deg,#f7e7bb,#cfa14f);color:#171106;font-size:26px;font-weight:800;line-height:1;cursor:pointer;z-index:5;display:flex;align-items:center;justify-content:center;padding:0 0 3px;box-shadow:0 4px 14px rgba(0,0,0,.45)}
 .tabarrow[hidden]{display:none!important}
-.ta-l{left:0}
-.ta-r{right:0}
+.ta-l{left:5px}
+.ta-r{right:5px}
 @media (max-width:560px){.tabbar{padding-bottom:10px}}
 
 /* Desktop side rails (2026-12-24): display-ad-style cards in the empty margins, one creative per destination site (brand badge, tagline, CTA button); no owner labelling. Static fixed placement, no animation. Breakpoint is set by geometry, not preference: content column is 1120px, each rail is 196px + a 20px gap, so rails only appear when the viewport is at least 1560px wide and can never overlap the content. Hidden at every narrower width, including all mobile/tablet. */
@@ -109,3 +109,14 @@ section h2{font-size:1.1rem;margin:0 0 12px;padding:9px 13px;background:#0d1526;
 .rail-cta{display:inline-block;margin-top:10px;background:linear-gradient(180deg,#f7e7bb,#cfa14f);color:#171106;font-size:12px;font-weight:800;border-radius:999px;padding:6px 13px}
 .rail-c:hover{border-color:rgba(207,161,79,.65)}
 }
+
+/* Hero headline colour treatment (2026-12-24): pearl-white gradient headline with the accent phrase in warm gold; background-clip:text only — no filters, no shadow stacks */
+.hero h1{background:linear-gradient(180deg,#ffffff,#dfeaff 55%,#aec6f7);-webkit-background-clip:text;background-clip:text;color:transparent;filter:none}
+.hero h1 .h1a{background:linear-gradient(180deg,#fdf3d0,#f3d98b 48%,#d9ae5f 72%,#c1913f);-webkit-background-clip:text;background-clip:text;color:transparent}
+
+/* hero-motion (2026-12-24): one small rotating line in the hero. Transform + opacity ONLY — nothing else animates; fully static under prefers-reduced-motion. Remove this block + the marked hero-motion block in index.html to remove the feature. */
+.hero .hero-motion{margin:0 auto 22px;font-size:1.02rem;color:#c3cde6;min-height:1.5em}
+.hero-motion .hm-kicker{color:#93b4f5;font-weight:600}
+.hm-txt{display:inline-block;color:#f3d98b;font-weight:700;transition:opacity .45s ease,transform .45s ease}
+.hm-txt.hm-out{opacity:0;transform:translateY(6px)}
+@media (prefers-reduced-motion:reduce){.hm-txt{transition:none}}
