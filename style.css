@@ -86,12 +86,11 @@ section h2{font-size:1.1rem;margin:0 0 12px;padding:9px 13px;background:#0d1526;
 @media (max-width:560px){.tabbar{padding-bottom:10px}.tabbar a{padding:7px 13px;font-size:13px}}
 
 /* Tab-bar scroll arrows (2026-12-24): edge lanes are constant gutters on the scroll container, so the first/last tab is never parked under an arrow and visibility toggles never shift the scroll range. Owner FINAL restyle (2026-12-24): no ring, no disc, no fill — just the bare golden arrow mark alone on an invisible 40px tap area; one click steps exactly one tab. */
-.tabwrap{position:relative}
-.tabbar{padding:2px 50px 12px}
-.tabarrow{position:absolute;top:0;width:40px;height:40px;border:none;background:none;color:#ecc987;font-size:29px;font-weight:800;line-height:1;cursor:pointer;z-index:5;display:flex;align-items:center;justify-content:center;padding:0 0 3px}
+.tabwrap{display:flex;align-items:flex-start}
+.tabbar{flex:1;min-width:0;padding:2px 2px 12px}
+.tabarrow{width:40px;height:40px;border:none;background:none;color:#ecc987;font-size:29px;font-weight:800;line-height:1;cursor:pointer;z-index:5;display:flex;align-items:center;justify-content:center;padding:0 0 3px}
 .tabarrow[hidden]{display:none!important}
-.ta-l{left:5px}
-.ta-r{right:5px}
+.tabslot{flex:none;width:50px;display:flex;justify-content:center}
 @media (max-width:560px){.tabbar{padding-bottom:10px}}
 
 /* Desktop side rails (2026-12-24): display-ad-style cards in the empty margins, one creative per destination site (brand badge, tagline, CTA button); no owner labelling. Static fixed placement, no animation. Breakpoint is set by geometry, not preference: content column is 1120px, each rail is 196px + a 20px gap, so rails only appear when the viewport is at least 1560px wide and can never overlap the content. Hidden at every narrower width, including all mobile/tablet. */
