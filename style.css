@@ -291,3 +291,21 @@ section h2{font-size:1.1rem;margin:0 0 12px;padding:9px 13px;background:#0d1526;
 .badge.ok{color:#8be89b}
 .badge.warn{color:#ffb86b}
 .badge.bad{color:#ff9c9c}
+
+/* office tools (2026-12-24): spreadsheet grid, formula bar, document writer, pdf toolkit */
+.sheetwrap{overflow:auto;border:1px solid #2a3757;border-radius:10px;margin-top:10px;background:#0b1120}
+table.sheet{border-collapse:collapse;min-width:100%}
+table.sheet th{background:#0b1120;color:#9aa7ba;font-weight:600;font-size:.78rem;padding:4px 6px;border:1px solid #22304f;text-align:center;min-width:44px}
+table.sheet td{border:1px solid #22304f;padding:0}
+table.sheet input.scell{border:0;border-radius:0;background:transparent;margin:0;padding:7px 8px;width:100%;min-width:104px;font-size:.9rem;color:#eef2ff}
+table.sheet input.scell:focus{background:#12203c;outline:1px solid #cfa14f}
+.fbar{display:flex;gap:10px;align-items:center;margin-top:12px}
+.fbar .addr{font:700 .95rem ui-monospace,monospace;color:#ecc987;min-width:44px;text-align:center}
+.fbar input{flex:1;margin:0}
+.docpaper{background:#fff;color:#16202e;border-radius:8px;min-height:340px;padding:28px 30px;font-family:Georgia,'Times New Roman',serif;line-height:1.6;outline:none;margin-top:6px}
+.docpaper h1{font-size:1.65rem;margin:.2em 0 .5em}
+.docpaper h2{font-size:1.3rem;margin:.4em 0 .4em}
+.docpaper:focus{box-shadow:0 0 0 2px #cfa14f}
+.tbar{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
+.tbar .btn{margin:0;padding:7px 12px}
+.taxnote{color:#9aa7ba;font-size:.92rem;margin:2px 0 6px}

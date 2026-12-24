@@ -371,6 +371,69 @@
     };
   };
   TV.PAPER = { 'A0': [841, 1189], 'A1': [594, 841], 'A2': [420, 594], 'A3': [297, 420], 'A4': [210, 297], 'A5': [148, 210], 'A6': [105, 148], 'Letter': [215.9, 279.4], 'Legal': [215.9, 355.6], 'Tabloid': [279.4, 431.8] };
+  /* ---------- civil engineering math (pure, unit-tested) ---------- */
+  TV.civil = {
+    FT3: 35.3147, M2: 0.092903, LITRE_FT3: 28.3168,
+    plaster: function (areaFt2, thickMm, c, s) {
+      var areaM2 = areaFt2 * TV.civil.M2, wet = areaM2 * thickMm / 1000, dry = wet * 1.30, sum = c + s;
+      var cemM3 = dry * c / sum;
+      return { areaM2: areaM2, wetM3: wet, dryM3: dry, cementKg: cemM3 * 1440, bags: cemM3 * 1440 / 50, sandM3: dry * s / sum, sandFt3: dry * s / sum * TV.civil.FT3 };
+    },
+    paint: function (areaFt2, doors, windows, coats, paintCov, primerCov, usePrimer) {
+      var net = Math.max(0, areaFt2 - doors * 21 - windows * 12);
+      return { net: net, paintL: net * coats / paintCov, primerL: usePrimer ? net / primerCov : 0 };
+    },
+    mortar: function (wetM3, c, s) {
+      var dry = wetM3 * 1.30, sum = c + s, cemM3 = dry * c / sum;
+      return { dryM3: dry, cementKg: cemM3 * 1440, bags: cemM3 * 1440 / 50, sandM3: dry * s / sum, sandFt3: dry * s / sum * TV.civil.FT3 };
+    },
+    slab: function (lFt, wFt, tIn, c, s, a, steelPct) {
+      var wetM3 = lFt * wFt * (tIn / 12) / TV.civil.FT3, dry = wetM3 * 1.54, sum = c + s + a;
+      return { wetM3: wetM3, dryM3: dry, cementKg: dry * c / sum * 1440, bags: dry * c / sum * 1440 / 50, sandM3: dry * s / sum, aggM3: dry * a / sum, steelKg: wetM3 * steelPct / 100 * 7850 };
+    },
+    footingRectFt3: function (l, w, d) { return l * w * d; },
+    footingTrapFt3: function (lb, wb, tb, lt, wt, hs) {
+      var a1 = lb * wb, a2 = lt * wt;
+      return lb * wb * tb + hs / 3 * (a1 + a2 + Math.sqrt(a1 * a2));
+    },
+    columnFt3: function (bIn, dIn, hFt) { return bIn / 12 * (dIn / 12) * hFt; },
+    excavation: function (l, w, d, swell) {
+      var bankFt3 = l * w * d, bankM3 = bankFt3 / TV.civil.FT3;
+      return { bankFt3: bankFt3, bankM3: bankM3, looseM3: bankM3 * swell };
+    },
+    formwork: function (kind, x, y, z) {
+      if (kind === 'slab') return x * y + 2 * (x + y) * (z / 12);
+      if (kind === 'beam') return x * (2 * z + y) / 12;
+      if (kind === 'column') return 2 * (x + y) / 12 * z;
+      return 2 * (x + y) * z;
+    },
+    tankLitres: function (kind, a, b, c, unit) {
+      var v = kind === 'cyl' ? Math.PI * Math.pow(a / 2, 2) * b : a * b * c;
+      return v * (unit === 'm' ? 1000 : TV.civil.LITRE_FT3);
+    },
+    staircase: function (totalIn, targetRiser, tread) {
+      var risers = Math.max(2, Math.round(totalIn / targetRiser)), ar = totalIn / risers, treads = risers - 1, run = treads * tread;
+      return { risers: risers, actualRiser: ar, treads: treads, runIn: run, angleDeg: Math.atan(ar / tread) * 180 / Math.PI, twoRT: 2 * ar + tread, stringerIn: Math.sqrt(run * run + Math.pow(totalIn - ar, 2)) };
+    },
+    blocks: function (wallFt2, bl, bh, bt, joint, c, s, wastePct) {
+      var wallM2 = wallFt2 * TV.civil.M2, face = (bl + joint) * (bh + joint), raw = wallM2 / face;
+      var wallVol = wallM2 * bt, wet = Math.max(0, wallVol - raw * bl * bh * bt), dry = wet * 1.30, sum = c + s, cemM3 = dry * c / sum;
+      return { raw: raw, blocks: Math.ceil(raw * (1 + wastePct / 100)), wetMortarM3: wet, dryMortarM3: dry, cementKg: cemM3 * 1440, bags: cemM3 * 1440 / 50, sandM3: dry * s / sum, sandFt3: dry * s / sum * TV.civil.FT3, adhesiveKg: wet * 1600 };
+    },
+    rebar: function (lFt, wFt, spMain, spDist, dMain, dDist, cover) {
+      function run(spanFt, alongFt, sp, d) {
+        var n = Math.floor((spanFt * 12 - 2 * cover) / sp) + 1, lenM = n * (alongFt - 2 * cover / 12) * 0.3048;
+        return { n: n, lenM: lenM, kg: lenM * d * d / 162 };
+      }
+      var m = run(wFt, lFt, spMain, dMain), ds = run(lFt, wFt, spDist, dDist);
+      return { nMain: m.n, lenMainM: m.lenM, kgMain: m.kg, nDist: ds.n, lenDistM: ds.lenM, kgDist: ds.kg, totalKg: m.kg + ds.kg };
+    },
+    roofing: function (lenFt, slopeFt, coverFt, sheetLenFt, overlapFt) {
+      var across = Math.ceil(lenFt / coverFt), rows = Math.ceil(slopeFt / (sheetLenFt - overlapFt));
+      return { across: across, rows: rows, total: across * rows, areaFt2: lenFt * slopeFt };
+    }
+  };
+
   if (typeof window !== 'undefined') window.TV = TV;
   if (typeof module !== 'undefined' && module.exports) module.exports = TV;
 
@@ -1155,7 +1218,7 @@
     var out = res(box);
     var vol = num({ placeholder: 'Wet volume', step: 'any', value: '1' });
     var grade = h('select');
-    [['M10 (1 : 3 : 6)',1,3,6],['M15 (1 : 2 : 4)',1,2,4],['M20 (1 : 1.5 : 3)',1,1.5,3],['M25 (1 : 1 : 2)',1,1,2]].forEach(function(g){ grade.appendChild(h('option',{value:g[1]+':'+g[2]+':'+g[3]},g[0])); });
+    [['M5 (1 : 5 : 10)',1,5,10],['M7.5 (1 : 4 : 8)',1,4,8],['M10 (1 : 3 : 6)',1,3,6],['M15 (1 : 2 : 4)',1,2,4],['M20 (1 : 1.5 : 3)',1,1.5,3],['M25 (1 : 1 : 2)',1,1,2]].forEach(function(g){ grade.appendChild(h('option',{value:g[1]+':'+g[2]+':'+g[3]},g[0])); });
     grade.value='1:1.5:3';
     box.appendChild(field('Wet volume of concrete (m\u00B3)', vol));
     box.appendChild(field('Concrete grade', grade));
@@ -1184,7 +1247,7 @@
   function tConcreteVol(box) {
     var out = res(box);
     var L=num({placeholder:'Length',step:'any',value:'10'}), W=num({placeholder:'Width',step:'any',value:'10'}), T=num({placeholder:'Thickness / height',step:'any',value:'0.5'});
-    var grade=h('select'); [['M15',6.34],['M20',8.06],['M25',11.09]].forEach(function(g){ grade.appendChild(h('option',{value:g[1]},g[0])); });
+    var grade=h('select'); [['M15',6.34],['M20',8.06],['M25',11.09],['M10',4.44]].forEach(function(g){ grade.appendChild(h('option',{value:g[1]},g[0])); });
     box.appendChild(field('Length (ft)',L)); box.appendChild(field('Width (ft)',W)); box.appendChild(field('Thickness / height (ft)',T)); box.appendChild(field('Grade (for cement bags)',grade));
     box.appendChild(btn('Calculate volume', function(){
       var l=parseFloat(L.value),w=parseFloat(W.value),t=parseFloat(T.value); if(!(l>0&&w>0&&t>0)){ out.textContent='Please fill all three sizes.'; return; }
@@ -1206,12 +1269,12 @@
   function tTiles(box) {
     var out = res(box);
     var L=num({placeholder:'Room length',step:'any',value:'12'}), W=num({placeholder:'Room width',step:'any',value:'10'});
-    var ts=h('select'); [['12 \u00D7 12 inch',1],['18 \u00D7 18 inch',2.25],['24 \u00D7 24 inch',4],['24 \u00D7 12 inch',2]].forEach(function(o){ ts.appendChild(h('option',{value:o[1]},o[0])); });
-    box.appendChild(field('Room length (ft)',L)); box.appendChild(field('Room width (ft)',W)); box.appendChild(field('Tile size',ts));
+    var ts=h('select'); [['12 \u00D7 12 inch',1,1,12],['18 \u00D7 18 inch',2.25,1.5,18],['24 \u00D7 24 inch',4,2,24],['24 \u00D7 12 inch',2,2,12]].forEach(function(o){ ts.appendChild(h('option',{value:o[1]+','+o[2]+','+o[3]},o[0])); }); var sk=num({placeholder:'Skirting height (inches) — optional',step:'any'});
+    box.appendChild(field('Room length (ft)',L)); box.appendChild(field('Room width (ft)',W)); box.appendChild(field('Tile size',ts)); box.appendChild(field('Skirting height (inches, optional)',sk));
     box.appendChild(btn('Calculate tiles', function(){
       var l=parseFloat(L.value),w=parseFloat(W.value); if(!(l>0&&w>0)){ out.textContent='Please enter room length and width.'; return; }
-      var area=l*w, per=parseFloat(ts.value), n=Math.ceil(area/per), nw=Math.ceil(area*1.05/per);
-      lines(out,['Floor area: '+area.toFixed(1)+' ft\u00B2','Tiles needed: '+n,'With 5% wastage: '+nw+' tiles — buy this many.']);
+      var area=l*w, td=ts.value.split(',').map(Number), per=td[0], n=Math.ceil(area/per), nw=Math.ceil(area*1.05/per);
+      var tarr=['Floor area: '+area.toFixed(1)+' ft\u00B2','Tiles needed: '+n,'With 5% wastage: '+nw+' tiles — buy this many.']; var skh=parseFloat(sk.value); if(skh>0){ var per2=2*(l+w), pieces=Math.ceil(per2/td[1]), skt=Math.ceil(pieces*skh/td[2]); tarr.push('Skirting ('+skh+' in high): about '+skt+' extra tiles along the '+per2.toFixed(0)+' ft perimeter — usually cut from the same tiles.'); } lines(out,tarr);
     }));
   }
   function tOhmsLaw(box) {
@@ -1570,20 +1633,68 @@
   function tGst(box) {
     var out = res(box);
     var amt = num({ placeholder: 'Amount', step: 'any', value: '1000' });
-    var rate = h('select'); [['UAE VAT 5%',5],['GST 5%',5],['GST 12%',12],['GST 18%',18],['GST 28%',28],['VAT 15% (Saudi)',15],['Custom rate…','custom']].forEach(function(o){ rate.appendChild(h('option',{value:o[1]},o[0])); }); rate.value='5';
+    var country = h('select');
+    [['ae', 'United Arab Emirates — VAT'], ['in', 'India — GST'], ['sa', 'Saudi Arabia — VAT'], ['uk', 'United Kingdom — VAT'], ['custom', 'Custom — any country, any rate']].forEach(function (o) { country.appendChild(h('option', { value: o[0] }, o[1])); });
+    var CONF = {
+      ae: { tax: 'VAT', rates: [5], note: 'VAT in the UAE is 5%.' },
+      'in': { tax: 'GST', rates: [5, 12, 18, 28], note: 'India GST slabs: 5%, 12%, 18%, 28%. Within your state the tax splits into CGST + SGST; to another state it is IGST.' },
+      sa: { tax: 'VAT', rates: [15], note: 'VAT in Saudi Arabia is 15%.' },
+      uk: { tax: 'VAT', rates: [20], note: 'The standard VAT rate in the UK is 20%.' },
+      custom: { tax: 'Tax', rates: [], note: 'Type any tax rate for any country.' }
+    };
+    var note = h('p', null, '');
+    var rate = h('select');
+    var rateField = field('VAT rate', rate);
     var cust = num({ placeholder: 'Your tax rate %', step: 'any', min: '0' });
     var custField = field('Custom tax rate (%)', cust); custField.style.display = 'none';
-    rate.addEventListener('change', function(){ custField.style.display = rate.value === 'custom' ? '' : 'none'; });
-    var mode = h('select'); ['Add tax to amount','Remove tax from amount'].forEach(function(o){ mode.appendChild(h('option',null,o)); });
-    box.appendChild(field('Amount', amt)); box.appendChild(field('Tax rate', rate)); box.appendChild(custField); box.appendChild(field('Mode', mode));
-    box.appendChild(btn('Calculate', function(){
-      var a = parseFloat(amt.value), rt = rate.value === 'custom' ? parseFloat(cust.value) : parseFloat(rate.value);
-      if (!(a>0)) { out.textContent = 'Please enter an amount.'; return; }
-      if (!(rt>=0)) { out.textContent = 'Please enter your custom tax rate.'; return; }
-      if (mode.selectedIndex === 0) { var tax = a*rt/100; lines(out, ['Amount: ' + a.toFixed(2), 'Tax (' + rt + '%): ' + tax.toFixed(2), 'Total with tax: ' + (a+tax).toFixed(2)]); }
-      else { var base = a/(1+rt/100); lines(out, ['Amount before tax: ' + base.toFixed(2), 'Tax included (' + rt + '%): ' + (a-base).toFixed(2), 'Total you entered: ' + a.toFixed(2)]); }
+    var supply = h('select');
+    supply.appendChild(h('option', { value: 'intra' }, 'Intra-state — CGST + SGST'));
+    supply.appendChild(h('option', { value: 'inter' }, 'Inter-state — IGST'));
+    var supplyField = field('Type of supply (India)', supply); supplyField.style.display = 'none';
+    var mode = h('select'); ['Add tax to amount', 'Remove tax from amount'].forEach(function (o) { mode.appendChild(h('option', null, o)); });
+    function setLabel(f, text) { if (f.childNodes[0]) f.childNodes[0].textContent = text; }
+    function syncCountry() {
+      var c = CONF[country.value];
+      note.textContent = c.note;
+      setLabel(rateField, c.tax + ' rate');
+      rate.innerHTML = '';
+      c.rates.forEach(function (r) { rate.appendChild(h('option', { value: r }, c.tax + ' ' + r + '%')); });
+      var isCustom = country.value === 'custom';
+      rateField.style.display = isCustom ? 'none' : '';
+      custField.style.display = isCustom ? '' : 'none';
+      supplyField.style.display = country.value === 'in' ? '' : 'none';
+    }
+    country.addEventListener('change', syncCountry);
+    box.appendChild(field('Country', country));
+    box.appendChild(note);
+    box.appendChild(field('Amount', amt));
+    box.appendChild(rateField); box.appendChild(custField); box.appendChild(supplyField);
+    box.appendChild(field('Mode', mode));
+    syncCountry();
+    box.appendChild(btn('Calculate', function () {
+      var a = parseFloat(amt.value);
+      if (!(a > 0)) { out.textContent = 'Please enter an amount.'; return; }
+      var c = CONF[country.value];
+      var rt = country.value === 'custom' ? parseFloat(cust.value) : parseFloat(rate.value);
+      if (!(rt >= 0)) { out.textContent = 'Please enter your custom tax rate.'; return; }
+      var split = country.value === 'in' ? supply.value : null;
+      var r = TV.taxCalc(a, rt, mode.selectedIndex === 0 ? 'add' : 'remove', split);
+      var L = [];
+      if (mode.selectedIndex === 0) {
+        L.push('Amount: ' + fmt(r.base));
+        if (r.parts) r.parts.forEach(function (p) { L.push(p[0] + ' (' + fmt(p[1]) + '%): ' + fmt(p[2])); });
+        else L.push(c.tax + ' (' + fmt(rt) + '%): ' + fmt(r.tax));
+        L.push('Total with ' + c.tax + ': ' + fmt(r.total));
+      } else {
+        L.push('Amount before ' + c.tax + ': ' + fmt(r.base));
+        if (r.parts) r.parts.forEach(function (p) { L.push(p[0] + ' included (' + fmt(p[1]) + '%): ' + fmt(p[2])); });
+        else L.push(c.tax + ' included (' + fmt(rt) + '%): ' + fmt(r.tax));
+        L.push('Total you entered: ' + fmt(r.total));
+      }
+      lines(out, L);
     }));
   }
+
   function tMargin(box) {
     var out = res(box);
     var cost = num({ placeholder: 'Cost price', step: 'any', value: '800' }), price = num({ placeholder: 'Selling price', step: 'any', value: '1000' });
@@ -4049,6 +4160,255 @@
     render();
   }
 
+  /* ---------- civil engineering tools ---------- */
+  function selOf(pairs, def) {
+    var s = h('select');
+    pairs.forEach(function (o) { s.appendChild(h('option', { value: o[0] }, o[1])); });
+    if (def != null) s.value = def;
+    return s;
+  }
+  function tPlaster(box) {
+    var out = res(box);
+    var L = num({ placeholder: 'Wall length', step: 'any', value: '10' }), H = num({ placeholder: 'Wall height', step: 'any', value: '10' });
+    var th = selOf([[10, '10 mm'], [12, '12 mm (walls)'], [15, '15 mm'], [20, '20 mm (rough / ceiling)']], '12');
+    var mix = selOf([['1:3', '1 : 3'], ['1:4', '1 : 4'], ['1:5', '1 : 5'], ['1:6', '1 : 6']], '1:4');
+    box.appendChild(field('Wall length (ft)', L)); box.appendChild(field('Wall height (ft)', H));
+    box.appendChild(field('Plaster thickness', th)); box.appendChild(field('Mortar mix (cement : sand)', mix));
+    box.appendChild(btn('Calculate plaster', function () {
+      var l = parseFloat(L.value), ht = parseFloat(H.value); if (!(l > 0 && ht > 0)) { out.textContent = 'Please enter wall length and height.'; return; }
+      var p = mix.value.split(':').map(Number), r = TV.civil.plaster(l * ht, parseFloat(th.value), p[0], p[1]);
+      lines(out, ['Wall area: ' + (l * ht).toFixed(1) + ' ft\u00B2 (' + r.areaM2.toFixed(2) + ' m\u00B2)', 'Wet mortar: ' + r.wetM3.toFixed(3) + ' m\u00B3 \u00B7 Dry mortar: ' + r.dryM3.toFixed(3) + ' m\u00B3 (dry = wet \u00D7 1.30)', 'Cement: ' + r.bags.toFixed(2) + ' bags (' + Math.ceil(r.bags) + ' bags rounded up) \u00B7 ' + r.cementKg.toFixed(0) + ' kg', 'Sand: ' + r.sandM3.toFixed(3) + ' m\u00B3 (' + r.sandFt3.toFixed(1) + ' ft\u00B3)', 'Note: standard estimate for a level wall \u2014 allow extra for very uneven surfaces.']);
+    }));
+  }
+  function tPaint(box) {
+    var out = res(box);
+    var A = num({ placeholder: 'Total wall & ceiling area', step: 'any', value: '500' });
+    var D = num({ placeholder: 'Number of doors', step: '1', value: '2' }), W = num({ placeholder: 'Number of windows', step: '1', value: '2' });
+    var coats = selOf([[1, '1 coat'], [2, '2 coats'], [3, '3 coats']], '2');
+    var cov = num({ placeholder: 'Paint coverage', step: 'any', value: '120' });
+    var prim = selOf([['yes', 'Yes \u2014 one coat of primer'], ['no', 'No primer']], 'yes');
+    var pcov = num({ placeholder: 'Primer coverage', step: 'any', value: '100' });
+    box.appendChild(field('Total area to paint (ft\u00B2)', A)); box.appendChild(field('Doors (21 ft\u00B2 deducted each)', D)); box.appendChild(field('Windows (12 ft\u00B2 deducted each)', W));
+    box.appendChild(field('Paint coats', coats)); box.appendChild(field('Paint coverage (ft\u00B2 per litre, per coat)', cov));
+    box.appendChild(field('Primer?', prim)); box.appendChild(field('Primer coverage (ft\u00B2 per litre)', pcov));
+    box.appendChild(btn('Calculate paint', function () {
+      var a = parseFloat(A.value), cv = parseFloat(cov.value), pc = parseFloat(pcov.value);
+      if (!(a > 0 && cv > 0)) { out.textContent = 'Please enter the area and paint coverage.'; return; }
+      var r = TV.civil.paint(a, parseInt(D.value) || 0, parseInt(W.value) || 0, parseInt(coats.value), cv, pc > 0 ? pc : 100, prim.value === 'yes');
+      var arr = ['Paintable area after doors & windows: ' + r.net.toFixed(0) + ' ft\u00B2', 'Paint needed: ' + r.paintL.toFixed(1) + ' litres for ' + coats.value + ' coat(s)'];
+      if (prim.value === 'yes') arr.push('Primer needed: ' + r.primerL.toFixed(1) + ' litres (1 coat)');
+      arr.push('Tip: coverage varies by brand and surface \u2014 check the tin and buy 5\u201310% extra.');
+      lines(out, arr);
+    }));
+  }
+  function tMortar(box) {
+    var out = res(box);
+    var V = num({ placeholder: 'Wet mortar volume', step: 'any', value: '1' });
+    var unit = selOf([['m3', 'm\u00B3'], ['ft3', 'ft\u00B3']], 'm3');
+    var mix = selOf([['1:2', '1 : 2'], ['1:3', '1 : 3'], ['1:4', '1 : 4'], ['1:5', '1 : 5'], ['1:6', '1 : 6']], '1:4');
+    box.appendChild(field('Wet mortar volume needed', V)); box.appendChild(field('Volume unit', unit)); box.appendChild(field('Mix (cement : sand)', mix));
+    box.appendChild(btn('Calculate mortar materials', function () {
+      var v = parseFloat(V.value); if (!(v > 0)) { out.textContent = 'Please enter the mortar volume.'; return; }
+      var wet = unit.value === 'ft3' ? v / TV.civil.FT3 : v, p = mix.value.split(':').map(Number), r = TV.civil.mortar(wet, p[0], p[1]);
+      lines(out, ['Dry mortar volume: ' + r.dryM3.toFixed(3) + ' m\u00B3 (dry = wet \u00D7 1.30, for voids & shrinkage)', 'Cement: ' + r.bags.toFixed(2) + ' bags (' + Math.ceil(r.bags) + ' bags rounded up) \u00B7 ' + r.cementKg.toFixed(0) + ' kg', 'Sand: ' + r.sandM3.toFixed(3) + ' m\u00B3 (' + r.sandFt3.toFixed(1) + ' ft\u00B3)']);
+    }));
+  }
+  function tSlabEst(box) {
+    var out = res(box);
+    var L = num({ placeholder: 'Slab length', step: 'any', value: '20' }), W = num({ placeholder: 'Slab width', step: 'any', value: '15' }), T = num({ placeholder: 'Slab thickness', step: 'any', value: '5' });
+    var grade = selOf([['1:3:6', 'M10 (1 : 3 : 6)'], ['1:2:4', 'M15 (1 : 2 : 4)'], ['1:1.5:3', 'M20 (1 : 1.5 : 3)'], ['1:1:2', 'M25 (1 : 1 : 2)']], '1:1.5:3');
+    var steel = num({ placeholder: 'Steel % of concrete volume', step: 'any', value: '1' });
+    box.appendChild(field('Slab length (ft)', L)); box.appendChild(field('Slab width (ft)', W)); box.appendChild(field('Slab thickness (inches)', T));
+    box.appendChild(field('Concrete grade', grade)); box.appendChild(field('Steel (% of concrete volume \u2014 slabs are usually 0.8\u20131.2%)', steel));
+    box.appendChild(btn('Estimate slab materials', function () {
+      var l = parseFloat(L.value), w = parseFloat(W.value), t = parseFloat(T.value), sp = parseFloat(steel.value);
+      if (!(l > 0 && w > 0 && t > 0)) { out.textContent = 'Please fill in length, width and thickness.'; return; }
+      var p = grade.value.split(':').map(Number), r = TV.civil.slab(l, w, t, p[0], p[1], p[2], sp > 0 ? sp : 0);
+      lines(out, ['Wet concrete: ' + r.wetM3.toFixed(2) + ' m\u00B3 (' + (r.wetM3 * TV.civil.FT3).toFixed(1) + ' ft\u00B3) \u00B7 Dry volume: ' + r.dryM3.toFixed(2) + ' m\u00B3 (\u00D7 1.54)', 'Cement: ' + r.bags.toFixed(1) + ' bags (' + Math.ceil(r.bags) + ' bags rounded up)', 'Sand: ' + r.sandM3.toFixed(2) + ' m\u00B3 (' + (r.sandM3 * TV.civil.FT3).toFixed(1) + ' ft\u00B3) \u00B7 Aggregate: ' + r.aggM3.toFixed(2) + ' m\u00B3 (' + (r.aggM3 * TV.civil.FT3).toFixed(1) + ' ft\u00B3)', 'Steel (at ' + (sp > 0 ? sp : 0) + '% of concrete volume): about ' + r.steelKg.toFixed(0) + ' kg (' + (r.steelKg / 1000).toFixed(2) + ' tonnes)', 'Note: estimate only \u2014 your structural engineer\u2019s bar bending schedule is final. M30 and above are design mixes; enter the ratio from your mix design.']);
+    }));
+  }
+  function tFooting(box) {
+    var out = res(box);
+    var shape = selOf([['rect', 'Rectangular footing'], ['trap', 'Trapezoidal (sloped) footing'], ['column', 'Column']], 'rect');
+    var cnt = num({ placeholder: 'How many', step: '1', value: '1' });
+    var grade = selOf([[4.44, 'M10'], [6.34, 'M15'], [8.06, 'M20'], [11.09, 'M25']], '8.06');
+    var rL = num({ step: 'any', value: '5' }), rW = num({ step: 'any', value: '5' }), rD = num({ step: 'any', value: '1.5' });
+    var bL = num({ step: 'any', value: '5' }), bW = num({ step: 'any', value: '5' }), tL = num({ step: 'any', value: '2' }), tW = num({ step: 'any', value: '2' }), baseT = num({ step: 'any', value: '0.5' }), slopeH = num({ step: 'any', value: '1' });
+    var cB = num({ step: 'any', value: '12' }), cD = num({ step: 'any', value: '12' }), cH = num({ step: 'any', value: '10' });
+    var gRect = [field('Length (ft)', rL), field('Width (ft)', rW), field('Depth (ft)', rD)];
+    var gTrap = [field('Bottom length (ft)', bL), field('Bottom width (ft)', bW), field('Top length (ft)', tL), field('Top width (ft)', tW), field('Base slab thickness (ft)', baseT), field('Sloped part height (ft)', slopeH)];
+    var gCol = [field('Column width (inches)', cB), field('Column depth (inches)', cD), field('Column height (ft)', cH)];
+    function show() {
+      var v = shape.value;
+      gRect.forEach(function (f) { f.style.display = v === 'rect' ? '' : 'none'; });
+      gTrap.forEach(function (f) { f.style.display = v === 'trap' ? '' : 'none'; });
+      gCol.forEach(function (f) { f.style.display = v === 'column' ? '' : 'none'; });
+    }
+    shape.addEventListener('change', show);
+    box.appendChild(field('Shape', shape));
+    gRect.concat(gTrap, gCol).forEach(function (f) { box.appendChild(f); });
+    box.appendChild(field('Number of pieces', cnt)); box.appendChild(field('Concrete grade (for cement bags)', grade));
+    show();
+    box.appendChild(btn('Calculate concrete', function () {
+      var n = parseInt(cnt.value) || 1, one = 0, v = shape.value;
+      if (v === 'rect') one = TV.civil.footingRectFt3(parseFloat(rL.value) || 0, parseFloat(rW.value) || 0, parseFloat(rD.value) || 0);
+      else if (v === 'trap') one = TV.civil.footingTrapFt3(parseFloat(bL.value) || 0, parseFloat(bW.value) || 0, parseFloat(baseT.value) || 0, parseFloat(tL.value) || 0, parseFloat(tW.value) || 0, parseFloat(slopeH.value) || 0);
+      else one = TV.civil.columnFt3(parseFloat(cB.value) || 0, parseFloat(cD.value) || 0, parseFloat(cH.value) || 0);
+      if (!(one > 0)) { out.textContent = 'Please fill in the sizes for the chosen shape.'; return; }
+      var tot = one * n, m3 = tot / TV.civil.FT3, bags = m3 * parseFloat(grade.value);
+      lines(out, ['Concrete per piece: ' + one.toFixed(2) + ' ft\u00B3', 'Total for ' + n + ' piece(s): ' + tot.toFixed(2) + ' ft\u00B3 = ' + m3.toFixed(3) + ' m\u00B3', 'Cement: about ' + bags.toFixed(1) + ' bags (' + Math.ceil(bags) + ' bags rounded up)', 'Tip: add 5\u201310% extra for wastage and uneven excavation.']);
+    }));
+  }
+  function tExcavation(box) {
+    var out = res(box);
+    var L = num({ placeholder: 'Length', step: 'any', value: '30' }), W = num({ placeholder: 'Width', step: 'any', value: '20' }), D = num({ placeholder: 'Depth', step: 'any', value: '5' });
+    var soil = selOf([[1.15, 'Sand (\u00D7 1.15 loose)'], [1.25, 'Ordinary soil (\u00D7 1.25 loose)'], [1.30, 'Clay (\u00D7 1.30 loose)'], [1.50, 'Rock (\u00D7 1.50 loose)']], '1.25');
+    var truck = num({ placeholder: 'Truck capacity', step: 'any', value: '10' });
+    box.appendChild(field('Pit / trench length (ft)', L)); box.appendChild(field('Width (ft)', W)); box.appendChild(field('Depth (ft)', D));
+    box.appendChild(field('Soil type (bulking when dug out)', soil)); box.appendChild(field('Truck capacity (m\u00B3) \u2014 for load count', truck));
+    box.appendChild(btn('Calculate excavation', function () {
+      var l = parseFloat(L.value), w = parseFloat(W.value), d = parseFloat(D.value);
+      if (!(l > 0 && w > 0 && d > 0)) { out.textContent = 'Please fill in length, width and depth.'; return; }
+      var r = TV.civil.excavation(l, w, d, parseFloat(soil.value)), tc = parseFloat(truck.value);
+      var arr = ['Earth to dig (in ground): ' + r.bankFt3.toFixed(0) + ' ft\u00B3 = ' + r.bankM3.toFixed(2) + ' m\u00B3', 'Loose earth after digging (bulked): ' + r.looseM3.toFixed(2) + ' m\u00B3'];
+      if (tc > 0) arr.push('Truck loads to remove it: ' + Math.ceil(r.looseM3 / tc) + ' loads of ' + tc + ' m\u00B3');
+      arr.push('Note: dug-out earth always takes more space than it did in the ground \u2014 that is the bulking factor above.');
+      lines(out, arr);
+    }));
+  }
+  function tFormwork(box) {
+    var out = res(box);
+    var el = selOf([['slab', 'Slab'], ['beam', 'Beam'], ['column', 'Column'], ['footing', 'Footing']], 'slab');
+    var cnt = num({ placeholder: 'How many', step: '1', value: '1' });
+    var sL = num({ step: 'any', value: '20' }), sW = num({ step: 'any', value: '15' }), sT = num({ step: 'any', value: '5' });
+    var bLen = num({ step: 'any', value: '20' }), bWid = num({ step: 'any', value: '12' }), bDep = num({ step: 'any', value: '18' });
+    var cWid = num({ step: 'any', value: '12' }), cDep = num({ step: 'any', value: '12' }), cH = num({ step: 'any', value: '10' });
+    var fL = num({ step: 'any', value: '5' }), fW = num({ step: 'any', value: '5' }), fD = num({ step: 'any', value: '1.5' });
+    var gSlab = [field('Slab length (ft)', sL), field('Slab width (ft)', sW), field('Slab thickness (inches)', sT)];
+    var gBeam = [field('Beam length (ft)', bLen), field('Beam width (inches)', bWid), field('Beam depth (inches)', bDep)];
+    var gCol = [field('Column width (inches)', cWid), field('Column depth (inches)', cDep), field('Column height (ft)', cH)];
+    var gFoot = [field('Footing length (ft)', fL), field('Footing width (ft)', fW), field('Footing depth (ft)', fD)];
+    function show() {
+      var v = el.value;
+      gSlab.forEach(function (f) { f.style.display = v === 'slab' ? '' : 'none'; });
+      gBeam.forEach(function (f) { f.style.display = v === 'beam' ? '' : 'none'; });
+      gCol.forEach(function (f) { f.style.display = v === 'column' ? '' : 'none'; });
+      gFoot.forEach(function (f) { f.style.display = v === 'footing' ? '' : 'none'; });
+    }
+    el.addEventListener('change', show);
+    box.appendChild(field('Element', el));
+    gSlab.concat(gBeam, gCol, gFoot).forEach(function (f) { box.appendChild(f); });
+    box.appendChild(field('Number of pieces', cnt));
+    show();
+    box.appendChild(btn('Calculate shuttering area', function () {
+      var n = parseInt(cnt.value) || 1, v = el.value, one = 0;
+      if (v === 'slab') one = TV.civil.formwork('slab', parseFloat(sL.value) || 0, parseFloat(sW.value) || 0, parseFloat(sT.value) || 0);
+      else if (v === 'beam') one = TV.civil.formwork('beam', parseFloat(bLen.value) || 0, parseFloat(bWid.value) || 0, parseFloat(bDep.value) || 0);
+      else if (v === 'column') one = TV.civil.formwork('column', parseFloat(cWid.value) || 0, parseFloat(cDep.value) || 0, parseFloat(cH.value) || 0);
+      else one = TV.civil.formwork('footing', parseFloat(fL.value) || 0, parseFloat(fW.value) || 0, parseFloat(fD.value) || 0);
+      if (!(one > 0)) { out.textContent = 'Please fill in the sizes for the chosen element.'; return; }
+      var tot = one * n;
+      lines(out, ['Shuttering (contact) area per piece: ' + one.toFixed(1) + ' ft\u00B2', 'Total for ' + n + ' piece(s): ' + tot.toFixed(1) + ' ft\u00B2 = ' + (tot * TV.civil.M2).toFixed(2) + ' m\u00B2', 'Plywood sheets (8 \u00D7 4 ft = 32 ft\u00B2): about ' + Math.ceil(tot / 32) + ' sheets if bought new', 'Note: sheets are normally reused several times \u2014 buy for one floor at a time, not the whole building.']);
+    }));
+  }
+  function tTank(box) {
+    var out = res(box);
+    var shape = selOf([['rect', 'Rectangular tank'], ['cyl', 'Round (cylindrical) tank']], 'rect');
+    var unit = selOf([['ft', 'Feet'], ['m', 'Metres']], 'ft');
+    var L = num({ step: 'any', value: '6' }), W = num({ step: 'any', value: '4' }), HR = num({ step: 'any', value: '4' }), DIA = num({ step: 'any', value: '4' }), HC = num({ step: 'any', value: '4' });
+    var gRect = [field('Length', L), field('Width', W), field('Water depth (height)', HR)];
+    var gCyl = [field('Diameter', DIA), field('Water depth (height)', HC)];
+    function show() {
+      var v = shape.value;
+      gRect.forEach(function (f) { f.style.display = v === 'rect' ? '' : 'none'; });
+      gCyl.forEach(function (f) { f.style.display = v === 'cyl' ? '' : 'none'; });
+    }
+    shape.addEventListener('change', show);
+    var P = num({ placeholder: 'People (optional)', step: '1' }), PP = num({ placeholder: 'Litres per person per day', step: 'any', value: '135' });
+    box.appendChild(field('Tank shape', shape)); box.appendChild(field('Size unit', unit));
+    gRect.concat(gCyl).forEach(function (f) { box.appendChild(f); });
+    box.appendChild(field('People using it (optional \u2014 for days of storage)', P)); box.appendChild(field('Use per person (litres/day, 135 is the common standard)', PP));
+    show();
+    box.appendChild(btn('Calculate capacity', function () {
+      var lit = shape.value === 'cyl'
+        ? TV.civil.tankLitres('cyl', parseFloat(DIA.value) || 0, parseFloat(HC.value) || 0, 0, unit.value)
+        : TV.civil.tankLitres('rect', parseFloat(L.value) || 0, parseFloat(W.value) || 0, parseFloat(HR.value) || 0, unit.value);
+      if (!(lit > 0)) { out.textContent = 'Please fill in the tank sizes.'; return; }
+      var arr = ['Capacity: ' + Math.round(lit).toLocaleString('en-US') + ' litres', 'That is ' + (lit / 3.78541).toFixed(0) + ' US gallons \u00B7 ' + (lit / 4.54609).toFixed(0) + ' UK gallons'];
+      var p = parseInt(P.value) || 0, pp = parseFloat(PP.value) || 135;
+      if (p > 0) arr.push('For ' + p + ' people at ' + pp + ' L/day: about ' + (lit / (p * pp)).toFixed(1) + ' days of storage');
+      arr.push('Tip: measure the inside of the tank, and keep a little freeboard at the top.');
+      lines(out, arr);
+    }));
+  }
+  function tStaircase(box) {
+    var out = res(box);
+    var H = num({ placeholder: 'Floor to floor height', step: 'any', value: '10' });
+    var R = num({ placeholder: 'Riser you want', step: 'any', value: '7' }), T = num({ placeholder: 'Tread (going)', step: 'any', value: '10' });
+    box.appendChild(field('Total height, floor to floor (ft)', H)); box.appendChild(field('Wanted riser height (inches) \u2014 6 to 7.5 is comfortable', R)); box.appendChild(field('Tread / going (inches) \u2014 10 to 12 is comfortable', T));
+    box.appendChild(btn('Calculate staircase', function () {
+      var hft = parseFloat(H.value), ri = parseFloat(R.value), tr = parseFloat(T.value);
+      if (!(hft > 0 && ri > 0 && tr > 0)) { out.textContent = 'Please fill in all three values.'; return; }
+      var r = TV.civil.staircase(hft * 12, ri, tr);
+      lines(out, ['Risers needed: ' + r.risers + ' \u00B7 Actual riser: ' + r.actualRiser.toFixed(2) + ' in (' + (r.actualRiser * 25.4).toFixed(0) + ' mm)', 'Treads (steps you stand on): ' + r.treads, 'Total run (going length): ' + r.runIn.toFixed(0) + ' in = ' + (r.runIn / 12).toFixed(2) + ' ft', 'Stair angle: ' + r.angleDeg.toFixed(1) + '\u00B0 (30\u201337\u00B0 is comfortable)', 'Comfort check 2R + T = ' + r.twoRT.toFixed(1) + ' in (' + (r.twoRT * 25.4).toFixed(0) + ' mm) \u2014 between 23.6 and 25.6 in (600\u2013650 mm) feels best', 'Approx. stringer / waist length: ' + (r.stringerIn / 12).toFixed(2) + ' ft', 'Note: one straight flight \u2014 with a landing, split the height into two flights and apply the same numbers to each.']);
+    }));
+  }
+  function tBlocks(box) {
+    var out = res(box);
+    var L = num({ placeholder: 'Wall length', step: 'any', value: '10' }), H = num({ placeholder: 'Wall height', step: 'any', value: '10' });
+    var bs = selOf([
+      ['0.6,0.2,0.1', 'AAC block 600 \u00D7 200 \u00D7 100 mm'], ['0.6,0.2,0.15', 'AAC block 600 \u00D7 200 \u00D7 150 mm'], ['0.6,0.2,0.2', 'AAC block 600 \u00D7 200 \u00D7 200 mm'],
+      ['0.4,0.2,0.2', 'Concrete block 400 \u00D7 200 \u00D7 200 mm'], ['0.4,0.2,0.1', 'Concrete block 400 \u00D7 200 \u00D7 100 mm'],
+      ['0.4064,0.2032,0.2032', 'Concrete block 16 \u00D7 8 \u00D7 8 in'], ['0.4064,0.2032,0.1524', 'Concrete block 16 \u00D7 8 \u00D7 6 in'], ['0.4064,0.2032,0.1016', 'Concrete block 16 \u00D7 8 \u00D7 4 in']
+    ], '0.6,0.2,0.1');
+    var joint = selOf([['0.01', '10 mm \u2014 cement mortar joint'], ['0.003', '3 mm \u2014 thin-bed adhesive (AAC)']], '0.01');
+    var mix = selOf([['1:4', '1 : 4'], ['1:6', '1 : 6']], '1:4');
+    var waste = num({ placeholder: 'Wastage %', step: 'any', value: '5' });
+    box.appendChild(field('Wall length (ft)', L)); box.appendChild(field('Wall height (ft)', H)); box.appendChild(field('Block size', bs));
+    box.appendChild(field('Joint type', joint)); box.appendChild(field('Mortar mix (cement : sand) \u2014 for 10 mm joints', mix)); box.appendChild(field('Extra for wastage & cuts (%)', waste));
+    box.appendChild(btn('Calculate blocks', function () {
+      var l = parseFloat(L.value), ht = parseFloat(H.value); if (!(l > 0 && ht > 0)) { out.textContent = 'Please enter wall length and height.'; return; }
+      var d = bs.value.split(',').map(Number), p = mix.value.split(':').map(Number), j = parseFloat(joint.value);
+      var r = TV.civil.blocks(l * ht, d[0], d[1], d[2], j, p[0], p[1], parseFloat(waste.value) || 0);
+      var arr = ['Blocks needed: ' + r.blocks.toLocaleString('en-US') + ' (exact count before wastage: ' + Math.ceil(r.raw) + ')'];
+      if (j > 0.005) arr.push('Mortar (wet): ' + r.wetMortarM3.toFixed(3) + ' m\u00B3 \u00B7 Cement: ' + r.bags.toFixed(2) + ' bags \u00B7 Sand: ' + r.sandM3.toFixed(3) + ' m\u00B3 (' + r.sandFt3.toFixed(1) + ' ft\u00B3)');
+      else arr.push('Thin-bed adhesive: about ' + (r.wetMortarM3 * 1000).toFixed(0) + ' litres \u2248 ' + r.adhesiveKg.toFixed(0) + ' kg of adhesive (follow the bag\u2019s coverage)');
+      arr.push('Tip: deduct door and window openings from the wall area before you start.');
+      lines(out, arr);
+    }));
+  }
+  function tRebarSlab(box) {
+    var out = res(box);
+    var L = num({ placeholder: 'Slab length', step: 'any', value: '12' }), W = num({ placeholder: 'Slab width', step: 'any', value: '10' });
+    var spM = num({ placeholder: 'Main bar spacing', step: 'any', value: '6' }), spD = num({ placeholder: 'Distribution bar spacing', step: 'any', value: '8' });
+    var dias = [[6, '6 mm'], [8, '8 mm'], [10, '10 mm'], [12, '12 mm'], [16, '16 mm'], [20, '20 mm'], [25, '25 mm']];
+    var dM = selOf(dias, '10'), dD = selOf(dias, '8');
+    var cov = num({ placeholder: 'Concrete cover', step: 'any', value: '1.5' });
+    box.appendChild(field('Slab length (ft)', L)); box.appendChild(field('Slab width (ft)', W));
+    box.appendChild(field('Main bars \u2014 spacing (inches)', spM)); box.appendChild(field('Main bar diameter', dM));
+    box.appendChild(field('Distribution bars \u2014 spacing (inches)', spD)); box.appendChild(field('Distribution bar diameter', dD));
+    box.appendChild(field('Edge cover (inches)', cov));
+    box.appendChild(btn('Calculate slab steel', function () {
+      var l = parseFloat(L.value), w = parseFloat(W.value), sm = parseFloat(spM.value), sd = parseFloat(spD.value), cv = parseFloat(cov.value);
+      if (!(l > 0 && w > 0 && sm > 0 && sd > 0)) { out.textContent = 'Please fill in slab size and both spacings.'; return; }
+      var r = TV.civil.rebar(l, w, sm, sd, parseFloat(dM.value), parseFloat(dD.value), cv > 0 ? cv : 0);
+      lines(out, ['Main bars: ' + r.nMain + ' bars \u00B7 total ' + r.lenMainM.toFixed(1) + ' m \u00B7 ' + r.kgMain.toFixed(1) + ' kg', 'Distribution bars: ' + r.nDist + ' bars \u00B7 total ' + r.lenDistM.toFixed(1) + ' m \u00B7 ' + r.kgDist.toFixed(1) + ' kg', 'Total steel: ' + r.totalKg.toFixed(1) + ' kg (' + (r.totalKg / 1000).toFixed(3) + ' tonnes)', 'Note: straight bars only \u2014 add extra for laps (about 50 \u00D7 bar diameter per lap), hooks and chairs as your drawing shows.']);
+    }));
+  }
+  function tRoofing(box) {
+    var out = res(box);
+    var L = num({ placeholder: 'Roof length (along the eaves)', step: 'any', value: '40' }), S = num({ placeholder: 'Slope length (ridge to eaves)', step: 'any', value: '16' });
+    var cov = selOf([[3.35, 'Profile sheet \u2014 1.02 m cover width'], [2.75, 'Corrugated sheet \u2014 0.84 m cover width'], [3.28, 'Tile-profile sheet \u2014 1.00 m cover width']], '3.35');
+    var sl = selOf([[8, '8 ft'], [10, '10 ft'], [12, '12 ft'], [14, '14 ft'], [16, '16 ft']], '10');
+    box.appendChild(field('Roof length (ft)', L)); box.appendChild(field('Slope length, ridge to eaves (ft)', S));
+    box.appendChild(field('Sheet type', cov)); box.appendChild(field('Sheet length', sl));
+    box.appendChild(btn('Calculate sheets', function () {
+      var l = parseFloat(L.value), s = parseFloat(S.value); if (!(l > 0 && s > 0)) { out.textContent = 'Please enter roof length and slope length.'; return; }
+      var r = TV.civil.roofing(l, s, parseFloat(cov.value), parseFloat(sl.value), 0.5);
+      lines(out, ['Sheets across: ' + r.across + ' \u00B7 Rows up the slope: ' + r.rows, 'Total sheets: ' + r.total + ' sheets of ' + sl.value + ' ft', 'Roof slope area: ' + r.areaFt2.toFixed(0) + ' ft\u00B2 (one side \u2014 double it for a two-side gable roof)', 'Note: includes a 6-inch end overlap between rows and standard side laps in the cover width. Add ridge caps equal to the roof length.']);
+    }));
+  }
+
   /* ---------- dispatch ---------- */
   /* ---------- everyday life + homemakers tools ---------- */
   function hSel(pairs, val) {
@@ -4614,6 +4974,600 @@
     upd();
   }
 
+  /* ---------- office tools: tax maths + spreadsheet engine (2026-12-24) ---------- */
+  TV.taxCalc = function (amount, ratePct, mode, split) {
+    if (!(amount > 0) || !(ratePct >= 0)) return null;
+    var base, tax, total;
+    if (mode === 'remove') { total = amount; base = amount / (1 + ratePct / 100); tax = total - base; }
+    else { base = amount; tax = amount * ratePct / 100; total = base + tax; }
+    var parts = null;
+    if (split === 'intra') { var half = tax / 2; parts = [['CGST', ratePct / 2, half], ['SGST', ratePct / 2, half]]; }
+    else if (split === 'inter') { parts = [['IGST', ratePct, tax]]; }
+    return { base: TV.r2(base), tax: TV.r2(tax), total: TV.r2(total), parts: parts ? parts.map(function (p) { return [p[0], p[1], TV.r2(p[2])]; }) : null };
+  };
+
+  /* Spreadsheet formula engine: numbers, strings, cell refs, ranges, + - * / ^ %,
+     comparisons (= <> < > <= >=) and SUM / AVERAGE / MIN / MAX / COUNT / COUNTA / IF / ROUND / ABS. */
+  TV.sheetCompute = function (cells) {
+    function colNum(col) { var n = 0; for (var i = 0; i < col.length; i++) n = n * 26 + (col.charCodeAt(i) - 64); return n; }
+    function colName(n) { var s = ''; while (n > 0) { var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
+    function tokenize(src) {
+      var toks = [], i = 0, c;
+      while (i < src.length) {
+        c = src.charAt(i);
+        if (c === ' ' || c === '\t') { i++; continue; }
+        if (c === '"') { var j = src.indexOf('"', i + 1); if (j < 0) throw { e: '#VALUE!' }; toks.push({ t: 'str', v: src.slice(i + 1, j) }); i = j + 1; continue; }
+        if (/[0-9.]/.test(c)) { var m = /^[0-9]*\.?[0-9]+/.exec(src.slice(i)); toks.push({ t: 'num', v: parseFloat(m[0]) }); i += m[0].length; continue; }
+        if (/[A-Za-z]/.test(c)) { var m2 = /^[A-Za-z]+[0-9]*/.exec(src.slice(i)); toks.push({ t: 'id', v: m2[0].toUpperCase() }); i += m2[0].length; continue; }
+        var two = src.substr(i, 2);
+        if (two === '<=' || two === '>=' || two === '<>') { toks.push({ t: 'op', v: two }); i += 2; continue; }
+        if ('+-*/^%(),:=<>'.indexOf(c) >= 0) { toks.push({ t: 'op', v: c }); i++; continue; }
+        throw { e: '#VALUE!' };
+      }
+      return toks;
+    }
+    function parse(src) {
+      var toks = tokenize(src), pos = 0;
+      function peek() { return toks[pos]; }
+      function next() { return toks[pos++]; }
+      function expect(op) { var t = next(); if (!t || t.v !== op) throw { e: '#VALUE!' }; }
+      function parseExpr() { return parseCmp(); }
+      function parseCmp() {
+        var l = parseAdd();
+        var t = peek();
+        if (t && t.t === 'op' && ['=', '<>', '<', '>', '<=', '>='].indexOf(t.v) >= 0) { next(); var r = parseAdd(); return { k: 'cmp', op: t.v, l: l, r: r }; }
+        return l;
+      }
+      function parseAdd() { var l = parseMul(); while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) { var op = next().v; l = { k: 'bin', op: op, l: l, r: parseMul() }; } return l; }
+      function parseMul() { var l = parsePow(); while (peek() && peek().t === 'op' && (peek().v === '*' || peek().v === '/' || peek().v === '%')) { var op = next().v; l = { k: 'bin', op: op, l: l, r: parsePow() }; } return l; }
+      function parsePow() { var l = parseUnary(); if (peek() && peek().t === 'op' && peek().v === '^') { next(); return { k: 'bin', op: '^', l: l, r: parsePow() }; } return l; }
+      function parseUnary() { var t = peek(); if (t && t.t === 'op' && (t.v === '-' || t.v === '+')) { next(); return { k: 'un', op: t.v, x: parseUnary() }; } return parsePrim(); }
+      function parsePrim() {
+        var t = next(); if (!t) throw { e: '#VALUE!' };
+        if (t.t === 'num') return { k: 'num', v: t.v };
+        if (t.t === 'str') return { k: 'str', v: t.v };
+        if (t.t === 'op' && t.v === '(') { var e = parseExpr(); expect(')'); return e; }
+        if (t.t === 'id') {
+          var nt = peek();
+          if (nt && nt.t === 'op' && nt.v === '(') {
+            next(); var args = [];
+            if (!(peek() && peek().t === 'op' && peek().v === ')')) { args.push(parseExpr()); while (peek() && peek().t === 'op' && peek().v === ',') { next(); args.push(parseExpr()); } }
+            expect(')');
+            return { k: 'call', name: t.v, args: args };
+          }
+          if (!/^[A-Z]+[0-9]+$/.test(t.v)) throw { e: '#NAME?' };
+          if (nt && nt.t === 'op' && nt.v === ':') {
+            next(); var t2 = next();
+            if (!t2 || t2.t !== 'id' || !/^[A-Z]+[0-9]+$/.test(t2.v)) throw { e: '#REF!' };
+            return { k: 'range', a: t.v, b: t2.v };
+          }
+          return { k: 'ref', ref: t.v };
+        }
+        throw { e: '#VALUE!' };
+      }
+      var ast = parseExpr();
+      if (pos < toks.length) throw { e: '#VALUE!' };
+      return ast;
+    }
+    var cache = {}, visiting = {};
+    function numOf(v) {
+      if (typeof v === 'number') return v;
+      if (v === '' || v == null) return 0;
+      var n = Number(v); if (isNaN(n)) throw { e: '#VALUE!' }; return n;
+    }
+    function rangeRefs(a, b) {
+      var ma = /^([A-Z]+)([0-9]+)$/.exec(a), mb = /^([A-Z]+)([0-9]+)$/.exec(b);
+      var c1 = colNum(ma[1]), r1 = +ma[2], c2 = colNum(mb[1]), r2 = +mb[2];
+      var refs = [], c, r;
+      for (c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) for (r = Math.min(r1, r2); r <= Math.max(r1, r2); r++) refs.push(colName(c) + r);
+      return refs;
+    }
+    function getCell(ref) {
+      if (Object.prototype.hasOwnProperty.call(cache, ref)) return cache[ref];
+      if (visiting[ref]) throw { e: '#CYCLE!' };
+      var raw = cells[ref], v;
+      if (raw == null || raw === '') { v = ''; }
+      else if (typeof raw === 'string' && raw.charAt(0) === '=') {
+        visiting[ref] = 1;
+        try { v = evalNode(parse(raw.slice(1))); } catch (err) { v = (err && err.e) || '#VALUE!'; }
+        delete visiting[ref];
+      } else if (typeof raw === 'number') { v = raw; }
+      else { var n = Number(raw); v = (String(raw).trim() !== '' && !isNaN(n)) ? n : raw; }
+      cache[ref] = v; return v;
+    }
+    function evalNode(node) {
+      var i, v;
+      if (node.k === 'num') return node.v;
+      if (node.k === 'str') return node.v;
+      if (node.k === 'ref') return getCell(node.ref);
+      if (node.k === 'range') throw { e: '#VALUE!' };
+      if (node.k === 'un') { v = numOf(evalNode(node.x)); return node.op === '-' ? -v : v; }
+      if (node.k === 'bin') {
+        var l = numOf(evalNode(node.l)), r = numOf(evalNode(node.r));
+        if (node.op === '+') return l + r;
+        if (node.op === '-') return l - r;
+        if (node.op === '*') return l * r;
+        if (node.op === '/') { if (r === 0) throw { e: '#DIV/0!' }; return l / r; }
+        if (node.op === '%') { if (r === 0) throw { e: '#DIV/0!' }; return l % r; }
+        if (node.op === '^') return Math.pow(l, r);
+      }
+      if (node.k === 'cmp') {
+        var a = evalNode(node.l), b = evalNode(node.r);
+        if (typeof a === 'string' && typeof b === 'string') { a = a.toLowerCase(); b = b.toLowerCase(); }
+        else { a = (a === '' ? 0 : a); b = (b === '' ? 0 : b); if (typeof a !== 'number') a = Number(a); if (typeof b !== 'number') b = Number(b); }
+        var res = node.op === '=' ? a === b : node.op === '<>' ? a !== b : node.op === '<' ? a < b : node.op === '>' ? a > b : node.op === '<=' ? a <= b : a >= b;
+        return res ? 1 : 0;
+      }
+      if (node.k === 'call') {
+        var name = node.name;
+        if (name === 'IF') {
+          var cond = evalNode(node.args[0]);
+          var truth = (typeof cond === 'number') ? cond !== 0 : (typeof cond === 'string' ? cond !== '' : !!cond);
+          if (truth) return node.args.length > 1 ? evalNode(node.args[1]) : 1;
+          return node.args.length > 2 ? evalNode(node.args[2]) : 0;
+        }
+        if (name === 'ROUND') { var x = numOf(evalNode(node.args[0])), d = node.args.length > 1 ? numOf(evalNode(node.args[1])) : 0; var f = Math.pow(10, d); return Math.round(x * f) / f; }
+        if (name === 'ABS') return Math.abs(numOf(evalNode(node.args[0])));
+        var vals = [], nums = [];
+        node.args.forEach(function (arg) {
+          if (arg.k === 'range') { rangeRefs(arg.a, arg.b).forEach(function (ref) { vals.push(getCell(ref)); }); }
+          else vals.push(evalNode(arg));
+        });
+        vals.forEach(function (val) { if (typeof val === 'number') nums.push(val); });
+        if (name === 'SUM') { var s = 0; nums.forEach(function (n) { s += n; }); return s; }
+        if (name === 'COUNT') return nums.length;
+        if (name === 'COUNTA') { var c2 = 0; vals.forEach(function (val) { if (val !== '' && val != null) c2++; }); return c2; }
+        if (name === 'AVERAGE') { if (!nums.length) throw { e: '#DIV/0!' }; var s2 = 0; nums.forEach(function (n) { s2 += n; }); return s2 / nums.length; }
+        if (name === 'MIN') return nums.length ? Math.min.apply(null, nums) : 0;
+        if (name === 'MAX') return nums.length ? Math.max.apply(null, nums) : 0;
+        throw { e: '#NAME?' };
+      }
+      throw { e: '#VALUE!' };
+    }
+    var out = {}, key;
+    for (key in cells) { try { out[key] = getCell(key); } catch (err) { out[key] = (err && err.e) || '#VALUE!'; } }
+    return out;
+  };
+
+  /* ---------- PDF Toolkit (pdf-lib + PDF.js, both loaded by the tool page) ---------- */
+  function tPdfToolkit(box) {
+    var out = res(box);
+    var op = h('select');
+    [['merge', 'Merge PDFs — join several PDFs into one'], ['split', 'Split / Extract pages — keep only the pages you choose'], ['rotate', 'Rotate pages'], ['img2pdf', 'Images to PDF'], ['pdf2img', 'PDF to Images'], ['numbers', 'Add page numbers'], ['watermark', 'Add a text watermark']].forEach(function (o) { op.appendChild(h('option', { value: o[0] }, o[1])); });
+    box.appendChild(field('What do you want to do?', op));
+    var panel = h('div');
+    box.appendChild(panel);
+    function libFail(name) { out.textContent = 'The ' + name + ' library could not be loaded. Please check your internet connection and reload this page, then try again.'; }
+    function saveBytes(bytes, name) {
+      var url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      download(url, name); setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    }
+    function parseRanges(text, max) {
+      var keep = [], seen = {};
+      text.split(',').forEach(function (part) {
+        part = part.trim(); if (!part) return;
+        var m = /^(\d+)\s*-\s*(\d+)$/.exec(part), a, b, i;
+        if (m) { a = +m[1]; b = +m[2]; } else if (/^\d+$/.test(part)) { a = b = +part; } else throw new Error('bad');
+        if (a < 1 || b < a || b > max) throw new Error('range');
+        for (i = a; i <= b; i++) if (!seen[i]) { seen[i] = 1; keep.push(i - 1); }
+      });
+      return keep;
+    }
+    function fileInput(accept, multiple) { var f = h('input', { type: 'file', accept: accept }); if (multiple) f.setAttribute('multiple', 'multiple'); return f; }
+    function build() {
+      panel.innerHTML = ''; out.innerHTML = '';
+      var v = op.value;
+      if (v === 'merge') {
+        var f = fileInput('application/pdf,.pdf', true);
+        var note = h('p', null, 'Files are joined in the order you select them.');
+        f.addEventListener('change', function () { note.textContent = f.files.length ? f.files.length + ' PDF(s) selected.' : 'No files selected yet.'; });
+        panel.appendChild(field('Choose 2 or more PDF files', f)); panel.appendChild(note);
+        panel.appendChild(btn('Merge PDFs', function () {
+          if (!window.PDFLib) { libFail('PDF'); return; }
+          if (f.files.length < 2) { out.textContent = 'Please choose at least two PDF files to merge.'; return; }
+          out.textContent = 'Merging…';
+          var merged; var chain = window.PDFLib.PDFDocument.create();
+          chain.then(function (doc) {
+            merged = doc;
+            var seq = Promise.resolve();
+            Array.prototype.forEach.call(f.files, function (file) {
+              seq = seq.then(function () {
+                return file.arrayBuffer().then(function (buf) { return window.PDFLib.PDFDocument.load(buf); }).then(function (src) {
+                  return merged.copyPages(src, src.getPageIndices()).then(function (pages) { pages.forEach(function (p) { merged.addPage(p); }); });
+                });
+              });
+            });
+            return seq;
+          }).then(function () { return merged.save(); }).then(function (bytes) {
+            saveBytes(bytes, 'gearqo-merged.pdf');
+            out.textContent = 'Done — merged ' + f.files.length + ' files into one PDF with ' + merged.getPageCount() + ' pages.';
+          }).catch(function () { out.textContent = 'Sorry — one of those files could not be read as a PDF.'; });
+        }));
+      }
+      if (v === 'split') {
+        var f2 = fileInput('application/pdf,.pdf', false);
+        var pages = txt({ placeholder: 'e.g. 1-3, 5, 8-10' });
+        panel.appendChild(field('Choose a PDF file', f2));
+        panel.appendChild(field('Pages to keep (ranges like 1-3, 5, 8-10)', pages));
+        panel.appendChild(btn('Extract pages', function () {
+          if (!window.PDFLib) { libFail('PDF'); return; }
+          if (!f2.files.length) { out.textContent = 'Please choose a PDF file first.'; return; }
+          out.textContent = 'Working…';
+          f2.files[0].arrayBuffer().then(function (buf) { return window.PDFLib.PDFDocument.load(buf); }).then(function (src) {
+            var idx;
+            try { idx = parseRanges(pages.value, src.getPageCount()); } catch (e) { out.textContent = 'Those page numbers do not fit this PDF (it has ' + src.getPageCount() + ' pages). Use ranges like 1-3, 5, 8-10.'; return null; }
+            if (!idx.length) { out.textContent = 'Please type the pages to keep, like 1-3, 5.'; return null; }
+            return window.PDFLib.PDFDocument.create().then(function (doc) {
+              return doc.copyPages(src, idx).then(function (ps) { ps.forEach(function (p) { doc.addPage(p); }); return doc.save(); }).then(function (bytes) {
+                saveBytes(bytes, 'gearqo-pages.pdf');
+                out.textContent = 'Done — extracted ' + idx.length + ' page(s) into a new PDF.';
+              });
+            });
+          }).catch(function () { out.textContent = 'Sorry — that PDF could not be read.'; });
+        }));
+      }
+      if (v === 'rotate') {
+        var f3 = fileInput('application/pdf,.pdf', false);
+        var ang = h('select'); [['90', '90° clockwise'], ['180', '180°'], ['270', '90° anti-clockwise']].forEach(function (o) { ang.appendChild(h('option', { value: o[0] }, o[1])); });
+        var pg = txt({ placeholder: 'Leave empty for all pages, or e.g. 1-2, 4' });
+        panel.appendChild(field('Choose a PDF file', f3));
+        panel.appendChild(field('Rotation', ang));
+        panel.appendChild(field('Pages to rotate', pg));
+        panel.appendChild(btn('Rotate pages', function () {
+          if (!window.PDFLib) { libFail('PDF'); return; }
+          if (!f3.files.length) { out.textContent = 'Please choose a PDF file first.'; return; }
+          out.textContent = 'Working…';
+          f3.files[0].arrayBuffer().then(function (buf) { return window.PDFLib.PDFDocument.load(buf); }).then(function (doc) {
+            var idx;
+            if (pg.value.trim()) { try { idx = parseRanges(pg.value, doc.getPageCount()); } catch (e) { out.textContent = 'Those page numbers do not fit this PDF (it has ' + doc.getPageCount() + ' pages).'; return; } }
+            else idx = doc.getPageIndices();
+            var delta = parseInt(ang.value, 10);
+            idx.forEach(function (i) { var page = doc.getPage(i); page.setRotation(window.PDFLib.degrees((page.getRotation().angle + delta) % 360)); });
+            doc.save().then(function (bytes) { saveBytes(bytes, 'gearqo-rotated.pdf'); out.textContent = 'Done — rotated ' + idx.length + ' page(s) by ' + delta + '°.'; });
+          }).catch(function () { out.textContent = 'Sorry — that PDF could not be read.'; });
+        }));
+      }
+      if (v === 'img2pdf') {
+        var f4 = fileInput('image/*', true);
+        var size = h('select'); [['fit', 'Page fits each image'], ['a4', 'A4 pages (image fitted inside)']].forEach(function (o) { size.appendChild(h('option', { value: o[0] }, o[1])); });
+        panel.appendChild(field('Choose images (JPG / PNG / WEBP…)', f4));
+        panel.appendChild(field('Page size', size));
+        panel.appendChild(btn('Make PDF', function () {
+          if (!window.PDFLib) { libFail('PDF'); return; }
+          if (!f4.files.length) { out.textContent = 'Please choose at least one image.'; return; }
+          out.textContent = 'Building your PDF…';
+          var PDFD = window.PDFLib.PDFDocument, doc;
+          PDFD.create().then(function (d) {
+            doc = d;
+            var seq = Promise.resolve();
+            Array.prototype.forEach.call(f4.files, function (file) {
+              seq = seq.then(function () {
+                return file.arrayBuffer().then(function (buf) {
+                  var t = (file.type || '').toLowerCase();
+                  if (t.indexOf('png') > -1) return doc.embedPng(buf);
+                  if (t.indexOf('jpeg') > -1 || t.indexOf('jpg') > -1) return doc.embedJpg(buf);
+                  return new Promise(function (resolve, reject) {
+                    var url = URL.createObjectURL(file), img = new Image();
+                    img.onload = function () {
+                      var cv = document.createElement('canvas'); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+                      cv.getContext('2d').drawImage(img, 0, 0);
+                      cv.toBlob(function (b) { URL.revokeObjectURL(url); if (!b) { reject(new Error('img')); return; } b.arrayBuffer().then(function (pb) { resolve(doc.embedPng(pb)); }, reject); }, 'image/png');
+                    };
+                    img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('img')); };
+                    img.src = url;
+                  });
+                }).then(function (emb) {
+                  if (size.value === 'a4') {
+                    var page = doc.addPage([595.28, 841.89]);
+                    var sc = Math.min((595.28 - 72) / emb.width, (841.89 - 72) / emb.height);
+                    var w = emb.width * sc, hh = emb.height * sc;
+                    page.drawImage(emb, { x: (595.28 - w) / 2, y: (841.89 - hh) / 2, width: w, height: hh });
+                  } else {
+                    var page2 = doc.addPage([emb.width, emb.height]);
+                    page2.drawImage(emb, { x: 0, y: 0, width: emb.width, height: emb.height });
+                  }
+                });
+              });
+            });
+            return seq;
+          }).then(function () { return doc.save(); }).then(function (bytes) {
+            saveBytes(bytes, 'gearqo-images.pdf');
+            out.textContent = 'Done — your PDF (' + doc.getPageCount() + ' page(s)) has downloaded.';
+          }).catch(function () { out.textContent = 'Sorry — one of those images could not be added.'; });
+        }));
+      }
+      if (v === 'pdf2img') {
+        var f5 = fileInput('application/pdf,.pdf', false);
+        var fmt = h('select'); fmt.appendChild(h('option', { value: 'image/png' }, 'PNG')); fmt.appendChild(h('option', { value: 'image/jpeg' }, 'JPG'));
+        panel.appendChild(field('Choose a PDF file', f5));
+        panel.appendChild(field('Image format', fmt));
+        panel.appendChild(btn('Convert pages to images', function () {
+          if (!window.pdfjsLib) { libFail('PDF viewer'); return; }
+          if (!f5.files.length) { out.textContent = 'Please choose a PDF file first.'; return; }
+          out.textContent = 'Reading your PDF…';
+          f5.files[0].arrayBuffer().then(function (buf) { return window.pdfjsLib.getDocument({ data: buf }).promise; }).then(function (pdf) {
+            out.innerHTML = '';
+            var total = Math.min(pdf.numPages, 50);
+            var chain = Promise.resolve();
+            function mkPage(p) {
+              chain = chain.then(function () {
+                return pdf.getPage(p).then(function (page) {
+                  var vp = page.getViewport({ scale: 2 });
+                  var cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
+                  return page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise.then(function () {
+                    var type = fmt.value, ext = type === 'image/png' ? 'png' : 'jpg';
+                    var url = cv.toDataURL(type, 0.92);
+                    var wrap = h('div');
+                    wrap.appendChild(h('img', { src: url, style: 'max-width:100%;border:1px solid #333;border-radius:8px' }));
+                    var pp = h('p'); pp.appendChild(h('a', { href: url, download: 'page-' + p + '.' + ext, 'class': 'btn' }, 'Download page ' + p)); wrap.appendChild(pp);
+                    out.appendChild(wrap);
+                  });
+                });
+              });
+            }
+            for (var p = 1; p <= total; p++) mkPage(p);
+            chain.then(function () {
+              var msg = 'Done — ' + total + ' page(s) converted.' + (pdf.numPages > 50 ? ' (Only the first 50 pages were converted.)' : '');
+              out.insertBefore(h('p', null, msg), out.firstChild);
+            });
+          }).catch(function () { out.textContent = 'Sorry — that PDF could not be read.'; });
+        }));
+      }
+      if (v === 'numbers') {
+        var f6 = fileInput('application/pdf,.pdf', false);
+        var pos = h('select'); [['bc', 'Bottom centre'], ['bl', 'Bottom left'], ['br', 'Bottom right'], ['tc', 'Top centre']].forEach(function (o) { pos.appendChild(h('option', { value: o[0] }, o[1])); });
+        var start = num({ value: '1', min: '0', step: '1' });
+        panel.appendChild(field('Choose a PDF file', f6));
+        panel.appendChild(field('Position', pos));
+        panel.appendChild(field('Start numbering from', start));
+        panel.appendChild(btn('Add page numbers', function () {
+          if (!window.PDFLib) { libFail('PDF'); return; }
+          if (!f6.files.length) { out.textContent = 'Please choose a PDF file first.'; return; }
+          out.textContent = 'Working…';
+          f6.files[0].arrayBuffer().then(function (buf) { return window.PDFLib.PDFDocument.load(buf); }).then(function (doc) {
+            return doc.embedFont(window.PDFLib.StandardFonts.Helvetica).then(function (font) {
+              var first = parseInt(start.value, 10); if (isNaN(first)) first = 1;
+              doc.getPages().forEach(function (page, i) {
+                var label = String(first + i), size = 10;
+                var w = page.getWidth(), tw = font.widthOfTextAtSize(label, size);
+                var x = pos.value === 'bl' ? 36 : pos.value === 'br' ? w - 36 - tw : (w - tw) / 2;
+                var y = pos.value === 'tc' ? page.getHeight() - 28 : 22;
+                page.drawText(label, { x: x, y: y, size: size, font: font, color: window.PDFLib.rgb(0.35, 0.35, 0.35) });
+              });
+              return doc.save();
+            }).then(function (bytes) { saveBytes(bytes, 'gearqo-numbered.pdf'); out.textContent = 'Done — page numbers added to ' + doc.getPageCount() + ' page(s).'; });
+          }).catch(function () { out.textContent = 'Sorry — that PDF could not be read.'; });
+        }));
+      }
+      if (v === 'watermark') {
+        var f7 = fileInput('application/pdf,.pdf', false);
+        var wm = txt({ value: 'CONFIDENTIAL', placeholder: 'Watermark text' });
+        var opa = h('input', { type: 'range', min: '0.05', max: '0.6', step: '0.05', value: '0.18' });
+        panel.appendChild(field('Choose a PDF file', f7));
+        panel.appendChild(field('Watermark text', wm));
+        panel.appendChild(field('How faint? (move right for stronger)', opa));
+        panel.appendChild(btn('Add watermark', function () {
+          if (!window.PDFLib) { libFail('PDF'); return; }
+          if (!f7.files.length) { out.textContent = 'Please choose a PDF file first.'; return; }
+          var text = wm.value.trim(); if (!text) { out.textContent = 'Please type the watermark text.'; return; }
+          out.textContent = 'Working…';
+          f7.files[0].arrayBuffer().then(function (buf) { return window.PDFLib.PDFDocument.load(buf); }).then(function (doc) {
+            return doc.embedFont(window.PDFLib.StandardFonts.HelveticaBold).then(function (font) {
+              var size = 42, o = parseFloat(opa.value);
+              doc.getPages().forEach(function (page) {
+                var w = page.getWidth(), hh = page.getHeight();
+                var tw = font.widthOfTextAtSize(text, size);
+                page.drawText(text, { x: (w - tw) / 2, y: hh / 2, size: size, font: font, color: window.PDFLib.rgb(0.55, 0.1, 0.1), opacity: o, rotate: window.PDFLib.degrees(35) });
+              });
+              return doc.save();
+            }).then(function (bytes) { saveBytes(bytes, 'gearqo-watermarked.pdf'); out.textContent = 'Done — watermark added to ' + doc.getPageCount() + ' page(s).'; });
+          }).catch(function () { out.textContent = 'Sorry — that PDF could not be read (or the text uses characters the standard font cannot draw).'; });
+        }));
+      }
+    }
+    op.addEventListener('change', build);
+    build();
+  }
+
+  /* ---------- Spreadsheet (own grid + formula engine, SheetJS for xlsx) ---------- */
+  function tSpreadsheet(box) {
+    var out = res(box);
+    var NC = 14, NR = 40;
+    function colName(n) { var s = ''; while (n > 0) { var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
+    var raw = {}, inputs = {}, sel = 'A1', computed = {};
+    var tpl = h('select');
+    [['blank', 'Blank sheet'], ['uae', 'UAE VAT Record template'], ['india', 'India GST Record template'], ['tax', 'Tax Record template (generic)']].forEach(function (o) { tpl.appendChild(h('option', { value: o[0] }, o[1])); });
+    var openF = h('input', { type: 'file', accept: '.xlsx,.csv,.xls' });
+    var toolbar = h('div', { 'class': 'row' });
+    toolbar.appendChild(field('Start from', tpl));
+    toolbar.appendChild(field('Open a file (.xlsx / .csv)', openF));
+    box.appendChild(toolbar);
+    var btnRow = h('div');
+    btnRow.appendChild(btn('Export CSV', function () { doExport('csv'); }));
+    btnRow.appendChild(btn('Export Excel (.xlsx)', function () { doExport('xlsx'); }));
+    btnRow.appendChild(btn('Clear sheet', function () { if (window.confirm('Clear the whole sheet?')) { raw = {}; refreshAll(); out.textContent = 'Sheet cleared.'; } }));
+    box.appendChild(btnRow);
+    var addr = h('span', { 'class': 'addr' }, 'A1');
+    var bar = h('input', { type: 'text', 'class': 'fbarin', placeholder: 'Type a value or a formula like =SUM(A1:A5)' });
+    var fbar = h('div', { 'class': 'fbar' }); fbar.appendChild(addr); fbar.appendChild(bar);
+    box.appendChild(fbar);
+    var wrap = h('div', { 'class': 'sheetwrap' });
+    var table = h('table', { 'class': 'sheet' });
+    var thead = h('thead'), htr = h('tr'); htr.appendChild(h('th', null, ''));
+    var c, r;
+    for (c = 1; c <= NC; c++) htr.appendChild(h('th', null, colName(c)));
+    thead.appendChild(htr); table.appendChild(thead);
+    var tbody = h('tbody');
+    for (r = 1; r <= NR; r++) {
+      var tr = h('tr'); tr.appendChild(h('th', null, String(r)));
+      for (c = 1; c <= NC; c++) {
+        (function (ref) {
+          var td = h('td');
+          var inp = h('input', { 'class': 'scell', 'data-ref': ref });
+          inp.addEventListener('focus', function () { sel = ref; addr.textContent = ref; inp.value = raw[ref] != null ? String(raw[ref]) : ''; bar.value = inp.value; });
+          inp.addEventListener('input', function () { bar.value = inp.value; });
+          inp.addEventListener('change', function () { commit(ref, inp.value); });
+          inp.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') {
+              e.preventDefault(); commit(ref, inp.value);
+              var mm = /^([A-Z]+)([0-9]+)$/.exec(ref), below = mm[1] + Math.min(NR, (+mm[2]) + 1);
+              if (below !== ref && inputs[below]) inputs[below].focus(); else inp.blur();
+            }
+          });
+          inp.addEventListener('blur', function () { commit(ref, inp.value); showComputed(ref); });
+          inputs[ref] = inp; td.appendChild(inp); tr.appendChild(td);
+        })(colName(c) + r);
+      }
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody); wrap.appendChild(table); box.appendChild(wrap);
+    function commit(ref, val) {
+      if (val === '' || val == null) { delete raw[ref]; } else { raw[ref] = val; }
+      recompute();
+    }
+    function disp(v) {
+      if (v === '' || v == null) return '';
+      if (typeof v === 'number') return v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+      return String(v);
+    }
+    function showComputed(ref) { if (document.activeElement !== inputs[ref]) inputs[ref].value = disp(computed[ref]); }
+    function recompute() {
+      computed = TV.sheetCompute(raw);
+      Object.keys(inputs).forEach(function (ref) { if (ref !== sel || document.activeElement !== inputs[ref]) inputs[ref].value = disp(computed[ref]); });
+    }
+    function refreshAll() { recompute(); Object.keys(inputs).forEach(function (ref) { inputs[ref].value = disp(computed[ref]); }); addr.textContent = 'A1'; bar.value = ''; }
+    bar.addEventListener('change', function () { commit(sel, bar.value); inputs[sel].value = disp(computed[sel]); });
+    function aoa() {
+      var rows = [], rr, cc, lastR = 0, lastC = 0;
+      Object.keys(raw).forEach(function (ref) { var m = /^([A-Z]+)([0-9]+)$/.exec(ref); var cn = 0; for (var i = 0; i < m[1].length; i++) cn = cn * 26 + (m[1].charCodeAt(i) - 64); lastR = Math.max(lastR, +m[2]); lastC = Math.max(lastC, cn); });
+      for (rr = 1; rr <= lastR; rr++) { var row = []; for (cc = 1; cc <= lastC; cc++) { var v = computed[colName(cc) + rr]; row.push(v === '' || v == null ? null : v); } rows.push(row); }
+      return rows;
+    }
+    function doExport(kind) {
+      var data = aoa();
+      if (!data.length) { out.textContent = 'The sheet is empty — type something first.'; return; }
+      if (kind === 'csv') {
+        var csv = data.map(function (row) {
+          return row.map(function (v) { if (v == null) return ''; var s = String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',');
+        }).join('\r\n');
+        var url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+        download(url, 'gearqo-sheet.csv'); setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+        out.textContent = 'CSV downloaded.';
+      } else {
+        if (!window.XLSX) { out.textContent = 'The Excel library could not be loaded. Please check your internet connection and reload this page, then try again.'; return; }
+        var ws = window.XLSX.utils.aoa_to_sheet(data);
+        var wb = window.XLSX.utils.book_new();
+        window.XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+        window.XLSX.writeFile(wb, 'gearqo-sheet.xlsx');
+        out.textContent = 'Excel file downloaded.';
+      }
+    }
+    openF.addEventListener('change', function () {
+      if (!openF.files.length) return;
+      if (!window.XLSX) { out.textContent = 'The Excel library could not be loaded. Please check your internet connection and reload this page, then try again.'; return; }
+      var file = openF.files[0];
+      file.arrayBuffer().then(function (buf) {
+        var wb = window.XLSX.read(buf);
+        var ws = wb.Sheets[wb.SheetNames[0]];
+        var rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, raw: true });
+        raw = {};
+        rows.slice(0, NR).forEach(function (row, ri) {
+          (row || []).slice(0, NC).forEach(function (v, ci) { if (v != null && v !== '') raw[colName(ci + 1) + (ri + 1)] = (v instanceof Date) ? v.toISOString().slice(0, 10) : String(v); });
+        });
+        refreshAll();
+        out.textContent = 'Opened ' + file.name + ' — values were imported (formulas from Excel arrive as their last calculated values).';
+      }).catch(function () { out.textContent = 'Sorry — that file could not be opened.'; });
+    });
+    function loadTemplate(name) {
+      raw = {};
+      function set(ref, v) { raw[ref] = v; }
+      var i, rr;
+      if (name === 'uae') {
+        ['Date', 'Invoice No', 'Description', 'Amount (AED)', 'VAT 5%', 'Total (AED)'].forEach(function (t, ci) { set(colName(ci + 1) + '1', t); });
+        set('A2', '2026-01-05'); set('B2', 'INV-001'); set('C2', 'Office supplies'); set('D2', '1000');
+        set('A3', '2026-01-12'); set('B3', 'INV-002'); set('C3', 'Delivery service'); set('D3', '2500');
+        for (rr = 2; rr <= 8; rr++) { set('E' + rr, '=IF(D' + rr + '="","",ROUND(D' + rr + '*0.05,2))'); set('F' + rr, '=IF(D' + rr + '="","",D' + rr + '+E' + rr + ')'); }
+        set('C9', 'TOTALS'); set('D9', '=SUM(D2:D8)'); set('E9', '=SUM(E2:E8)'); set('F9', '=SUM(F2:F8)');
+        out.textContent = 'UAE VAT Record loaded. Type an amount in column D and the 5% VAT and total fill themselves. The TOTALS row shows your output VAT (the E column total) for your VAT return.';
+      }
+      if (name === 'india') {
+        ['Date', 'Invoice No', 'Description', 'Taxable Value', 'GST Rate %', 'Supply', 'CGST', 'SGST', 'IGST', 'Total'].forEach(function (t, ci) { set(colName(ci + 1) + '1', t); });
+        set('A2', '2026-01-05'); set('B2', 'INV-001'); set('C2', 'Product sale (same state)'); set('D2', '10000'); set('E2', '18'); set('F2', 'Intra');
+        set('A3', '2026-01-09'); set('B3', 'INV-002'); set('C3', 'Service (other state)'); set('D3', '5000'); set('E3', '28'); set('F3', 'Inter');
+        for (i = 2; i <= 8; i++) {
+          set('G' + i, '=IF(D' + i + '="","",IF(F' + i + '="Intra",ROUND(D' + i + '*E' + i + '/200,2),0))');
+          set('H' + i, '=IF(D' + i + '="","",IF(F' + i + '="Intra",ROUND(D' + i + '*E' + i + '/200,2),0))');
+          set('I' + i, '=IF(D' + i + '="","",IF(F' + i + '="Inter",ROUND(D' + i + '*E' + i + '/100,2),0))');
+          set('J' + i, '=IF(D' + i + '="","",D' + i + '+G' + i + '+H' + i + '+I' + i + ')');
+          if (i >= 4) { set('E' + i, '18'); set('F' + i, 'Intra'); }
+        }
+        set('C9', 'TOTALS'); set('D9', '=SUM(D2:D8)'); set('G9', '=SUM(G2:G8)'); set('H9', '=SUM(H2:H8)'); set('I9', '=SUM(I2:I8)'); set('J9', '=SUM(J2:J8)');
+        out.textContent = 'India GST Record loaded. For each sale: taxable value in D, GST slab (5, 12, 18 or 28) in E, and Intra (same state → CGST + SGST) or Inter (other state → IGST) in F. Totals for CGST, SGST and IGST are in row 9.';
+      }
+      if (name === 'tax') {
+        ['Date', 'Invoice No', 'Description', 'Amount', 'Tax %', 'Tax', 'Total'].forEach(function (t, ci) { set(colName(ci + 1) + '1', t); });
+        set('A2', '2026-01-05'); set('B2', 'INV-001'); set('C2', 'Sample sale'); set('D2', '1000'); set('E2', '10');
+        for (i = 2; i <= 8; i++) { set('F' + i, '=IF(D' + i + '="","",ROUND(D' + i + '*E' + i + '/100,2))'); set('G' + i, '=IF(D' + i + '="","",D' + i + '+F' + i + ')'); if (i >= 3) set('E' + i, '10'); }
+        set('C9', 'TOTALS'); set('D9', '=SUM(D2:D8)'); set('F9', '=SUM(F2:F8)'); set('G9', '=SUM(G2:G8)');
+        out.textContent = 'Generic Tax Record loaded — set any tax rate per row in column E.';
+      }
+      refreshAll();
+    }
+    tpl.addEventListener('change', function () { loadTemplate(tpl.value); });
+    refreshAll();
+    out.textContent = 'Type in any cell. Start with = for a formula: =SUM(A1:A5), =A1*B1, =IF(A1>100,"High","Low"). Nothing is uploaded — the sheet lives in this page.';
+  }
+
+  /* ---------- Document Writer (rich text → print/PDF or Word .doc) ---------- */
+  function tDocWriter(box) {
+    var out = res(box);
+    var fname = txt({ value: 'document', placeholder: 'File name' });
+    box.appendChild(field('File name (for downloads)', fname));
+    var bar = h('div', { 'class': 'tbar' });
+    function cmdBtn(label, cmd, val) {
+      var b = h('button', { 'class': 'btn', type: 'button' }, label);
+      b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      b.addEventListener('click', function () { document.execCommand(cmd, false, val || null); editor.focus(); updCount(); });
+      bar.appendChild(b); return b;
+    }
+    cmdBtn('B', 'bold'); cmdBtn('I', 'italic'); cmdBtn('U', 'underline');
+    cmdBtn('H1', 'formatBlock', 'H1'); cmdBtn('H2', 'formatBlock', 'H2'); cmdBtn('Text', 'formatBlock', 'P');
+    cmdBtn('• List', 'insertUnorderedList'); cmdBtn('1. List', 'insertOrderedList');
+    cmdBtn('Left', 'justifyLeft'); cmdBtn('Centre', 'justifyCenter'); cmdBtn('Right', 'justifyRight');
+    cmdBtn('Clear style', 'removeFormat');
+    box.appendChild(bar);
+    var editor = h('div', { 'class': 'docpaper', contenteditable: 'true' });
+    editor.innerHTML = '<h1>Untitled document</h1><p>Start writing here. Use the buttons above to style your text, then print it or save it as a Word file.</p>';
+    box.appendChild(editor);
+    var count = h('p', null, '');
+    box.appendChild(count);
+    function updCount() {
+      var t = editor.textContent || '';
+      count.textContent = 'Words: ' + (t.match(/\S+/g) || []).length + ' · Characters: ' + t.length;
+    }
+    editor.addEventListener('input', updCount); updCount();
+    var row = h('div');
+    row.appendChild(btn('Print / Save as PDF', function () {
+      var ifr = h('iframe', { style: 'position:fixed;right:0;bottom:0;width:0;height:0;border:0' });
+      document.body.appendChild(ifr);
+      var d = ifr.contentWindow.document;
+      d.open();
+      d.write('<!doctype html><html><head><title>' + (fname.value || 'document') + '</title><style>body{font-family:Georgia,serif;color:#000;padding:28px;line-height:1.6}h1{font-size:24px}h2{font-size:19px}</style></head><body>' + editor.innerHTML + '</body></html>');
+      d.close();
+      setTimeout(function () { try { ifr.contentWindow.focus(); ifr.contentWindow.print(); } catch (e) { out.textContent = 'Printing was blocked — copy your text into a document app to print it.'; } setTimeout(function () { ifr.remove(); }, 1500); }, 250);
+      out.textContent = 'In the print window, choose "Save as PDF" to save a PDF, or pick your printer.';
+    }));
+    row.appendChild(btn('Download Word (.doc)', function () {
+      var name = (fname.value || 'document').replace(/[\\/:*?"<>|]/g, '') || 'document';
+      var html = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>' + name + '</title></head><body>' + editor.innerHTML + '</body></html>';
+      var url = URL.createObjectURL(new Blob(['\ufeff', html], { type: 'application/msword' }));
+      download(url, name + '.doc'); setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      out.textContent = 'Word file downloaded — it opens in Microsoft Word, LibreOffice and Google Docs.';
+    }));
+    row.appendChild(btn('Clear page', function () { if (window.confirm('Clear the whole page?')) { editor.innerHTML = '<p></p>'; updCount(); editor.focus(); } }));
+    box.appendChild(row);
+  }
+
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
     'text-reverser': tReverse, 'remove-duplicate-lines': tDedupe, 'lorem-ipsum-generator': tLorem,
@@ -4629,7 +5583,7 @@
     'qr-code-generator': tQr, 'scientific-calculator': tSciCalc, 'stopwatch-timer': tStopwatch,
     'image-to-pdf': tImgToPdf, 'pdf-to-image': tPdfToImg,
     'calendar': tCalendar, 'translator': tTranslator, 'currency-converter': tCurrency, 'country-capital-finder': tCapital,
-    'concrete-mix-calculator': tConcreteMix, 'brick-calculator': tBrick, 'concrete-volume-calculator': tConcreteVol, 'steel-weight-calculator': tSteelWeight, 'tile-calculator': tTiles, 'ohms-law-calculator': tOhmsLaw, 'voltage-drop-calculator': tVoltageDrop, 'power-converter': tPowerConvert, 'torque-converter': tTorque,
+    'concrete-mix-calculator': tConcreteMix, 'brick-calculator': tBrick, 'concrete-volume-calculator': tConcreteVol, 'steel-weight-calculator': tSteelWeight, 'tile-calculator': tTiles, 'ohms-law-calculator': tOhmsLaw, 'voltage-drop-calculator': tVoltageDrop, 'power-converter': tPowerConvert, 'torque-converter': tTorque, 'plaster-calculator': tPlaster, 'paint-calculator': tPaint, 'mortar-calculator': tMortar, 'rcc-slab-calculator': tSlabEst, 'footing-calculator': tFooting, 'excavation-calculator': tExcavation, 'formwork-calculator': tFormwork, 'water-tank-calculator': tTank, 'staircase-calculator': tStaircase, 'block-calculator': tBlocks, 'rebar-calculator': tRebarSlab, 'roofing-sheet-calculator': tRoofing,
     'color-palette-generator': tPalette, 'gradient-generator': tGradient, 'contrast-checker': tContrast, 'aspect-ratio-calculator': tAspect, 'image-color-picker': tImgColorPicker, 'lorem-ipsum-generator': tLorem, 'px-to-rem-converter': tPxRem, 'box-shadow-generator': tShadow, 'file-transfer': tFileTransfer, 'photo-palette': tPhotoPalette, 'svg-optimizer': tSvgOptimizer, 'favicon-generator': tFavicon, 'pattern-generator': tPattern, 'type-scale-calculator': tTypeScale, 'tints-and-shades': tTintsShades, 'border-radius-generator': tRadius, 'svg-to-png': tSvgToPng, 'cmyk-converter': tCmyk, 'paper-sizes': tPaper, 'placeholder-image': tPlaceholder, 'image-to-base64': tImgBase64, 'duotone-maker': tDuotone, 'color-harmonies': tHarmonies,
     'uuid-generator': tUuid, 'timestamp-converter': tTimestamp, 'resume-builder': tResume, 'cover-letter-generator': tCoverLetter, 'salary-converter': tSalary, 'date-calculator': tDateCalc,
     'attendance-register': tAttendanceRegister, 'payslip-generator': tPayslip, 'offer-letter-generator': tOfferLetter, 'working-days-calculator': tWorkingDays, 'notice-period-calculator': tNoticePeriod, 'leave-balance-calculator': tLeaveBalance, 'leave-days-planner': tLeavePlanner, 'overtime-calculator': tOvertime, 'shift-hours-calculator': tShiftHours, 'salary-breakdown': tSalaryBreakdown,
@@ -4639,7 +5593,8 @@
     'vocal-remover': tVocalRemover, 'audio-trimmer': tAudioTrimmer, 'audio-speed-changer': tSpeedChanger, 'audio-enhancer': tAudioEnhancer, 'mp3-noise-cleaner': tMp3NoiseCleaner, 'metronome': tMetronome,
     'image-upscaler': tImageUpscaler, 'video-enhancer': tVideoEnhancer, 'status-photo-maker': tStatusMaker,
     'recipe-scaler': tRecipeScaler, 'cooking-converter': tCookingConverter, 'household-budget-planner': tBudgetPlanner, 'daily-expense-tracker': tDailyExpenses, 'grocery-list-maker': tGroceryList, 'electricity-bill-estimator': tElecBill, 'chit-fund-calculator': tChitFund, 'moi-gift-record': tMoiRecord, 'school-fee-reminder': tSchoolFees, 'lpg-tracker': tLpgTracker,
-    'bill-splitter': tBillSplitter, 'fuel-cost-calculator': tFuelCost, 'land-area-converter': tLandConverter, 'rent-affordability-calculator': tRentAffordability, 'electricity-cost-calculator': tElecCost, 'marks-percentage-calculator': tMarks, 'attendance-calculator': tAttendance, 'freelance-rate-calculator': tFreelanceRate
+    'bill-splitter': tBillSplitter, 'fuel-cost-calculator': tFuelCost, 'land-area-converter': tLandConverter, 'rent-affordability-calculator': tRentAffordability, 'electricity-cost-calculator': tElecCost, 'marks-percentage-calculator': tMarks, 'attendance-calculator': tAttendance, 'freelance-rate-calculator': tFreelanceRate,
+    'pdf-toolkit': tPdfToolkit, 'spreadsheet': tSpreadsheet, 'document-writer': tDocWriter
   };
   function init() {
     var box = document.getElementById('tool');
