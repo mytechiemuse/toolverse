@@ -394,6 +394,8 @@ input[type=month]{min-height:48px}
 }
 @media (max-width:1239px){
 .hero .w{padding:24px 20px 34px}
+/* Owner (2026-12-24): on the stacked layout the .brandbig wordmark sat between the banner and the headline, duplicating the header logo (gear + GEAR QO at the top) — removed here. display:none leaves no gap, so the headline follows the banner directly. The same single element is untouched at >=1240px, where it is the wordmark inside the banner's black centre (approved v31 composition). */
+.hero .brandbig{display:none}
 }
 
 /* ===== hero banner v31 layout (2026-12-24) ===== */
