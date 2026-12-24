@@ -200,3 +200,27 @@ section h2{font-size:1.1rem;margin:0 0 12px;padding:9px 13px;background:#0d1526;
 .hero-art img{width:100%;height:100%;object-fit:cover;object-position:50% 42%;display:block}
 .hero-art::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(5,12,30,.40),rgba(5,12,30,.55) 55%,rgba(5,12,30,.68));pointer-events:none}
 .hero-fx{opacity:.55}
+
+/* ===== rail geometry fix + ad images (2026-12-24) ===== */
+/* Owner fix: the old fixed, viewport-centred rails overlapped the full-width hero banner. Rails now live inside .rail-wrap, which starts BELOW the hero: each rail is a full-height gutter column (absolute) holding a sticky card stack, so a card can never touch the hero or the content column at any scroll position. Cards slightly larger (216px), centred in the gutter with 20px clear of the content. Small brand images added to rail cards + footer strip cards. Worldqo tag text darkened for contrast on its cream card. */
+.rail-wrap{position:relative}
+.rail{display:none}
+@media(min-width:1600px){
+.rail{display:block;position:absolute;top:0;height:100%;width:216px;transform:none;z-index:4}
+.rail-l{left:calc(50% - 796px)}
+.rail-r{right:calc(50% - 796px)}
+.rail-in{position:sticky;top:104px}
+.rail-c{padding:16px 15px;margin-bottom:14px}
+.rail-badge{width:38px;height:38px;font-size:13px;border-radius:10px}
+.rail-c b{font-size:15px}
+.rail-tag{font-size:12.5px}
+.rail-cta{font-size:12.5px;padding:7px 15px}
+}
+.rail-img{display:block;width:100%;height:96px;object-fit:cover;border-radius:9px;margin-bottom:11px}
+.rail-wq .rail-tag{color:#43475c}
+.mtm-wq span{color:#43475c}
+.mtm-img{display:block;width:100%;height:64px;object-fit:cover;border-radius:8px;margin-bottom:10px}
+/* Hero plum backdrop (2026-12-24): fallback gradient, overlay tint and fx glow matched to the new plum/amber banner - no blue. */
+.hero{background:radial-gradient(760px 360px at 50% -60px,rgba(255,190,120,.28) 0%,transparent 62%),linear-gradient(140deg,#2a0f2e,#571c4e 55%,#8a2a54)}
+.hero-art::after{background:linear-gradient(180deg,rgba(26,6,20,.45),rgba(26,6,20,.58) 55%,rgba(26,6,20,.70))}
+.fx-g1{background:radial-gradient(circle,rgba(217,164,255,.30) 0%,rgba(217,164,255,0) 65%)}
