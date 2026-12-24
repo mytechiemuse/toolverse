@@ -338,3 +338,24 @@ table.sheet input.scell:focus{background:#12203c;outline:1px solid #cfa14f}
 /* Owner: the Worldqo rail image looked too square. All three rail images are now lengthy landscape rectangles (16:9) showing each site's REAL front page (live screenshots: title + main content), so visitors see what the site looks like before clicking. Rail image height drops 280px -> 186px, matching the 332px-wide panel at 16:9. The footer "More from MyTechieMuse" strip uses the same images, so its image height grows 64px -> 120px to keep the front pages legible there too, anchored to the top so each site's title stays in frame. Slim integrated panel style, taglines, AD chip, lineup and 1880px breakpoint unchanged. */
 .rail-img{height:186px}
 .mtm-img{height:120px;object-position:center top}
+
+/* ===== mobile-smooth form controls + DD/MM/YYYY date entry (2026-12-24) ===== */
+/* Form controls sat at 14.4px (inherited from their <label>), which makes iOS
+   Safari auto-zoom on focus and cramps every field on Android. 16px everywhere. */
+input,select,textarea{font-size:16px}
+/* Colour swatches rendered only 27px tall — a cramped tap target on the designer
+   tools. Give them a full-size target. Month boxes (the few native ones left)
+   get a matching minimum height. */
+input[type=color]{height:48px;min-height:48px;padding:5px;cursor:pointer}
+input[type=month]{min-height:48px}
+/* Wide content (the spreadsheet grid) could stretch the whole page sideways:
+   grid children must be allowed to shrink so inner scrollers do the scrolling. */
+.layout>*{min-width:0}
+/* Three-field date/time entry (tools.js dateEntry/timeEntry): plain DD / MM / YYYY
+   boxes that always type day-first, replacing the locale-ordered native control. */
+.dentry{display:flex;align-items:center;gap:6px;margin-top:4px}
+.dentry input{margin-top:0;text-align:center;width:auto;min-width:0}
+.dentry .de-d,.dentry .de-m{flex:0 0 64px}
+.dentry .de-y{flex:1 1 96px}
+.dentry .de-sep{color:#8fa3c8;font-weight:700}
+.dentry select.de-ap{margin-top:0;width:auto;flex:0 0 88px;min-width:0}

@@ -585,6 +585,94 @@
   function area(rows) { var t = h('textarea', { rows: rows || 6 }); return t; }
   function btn(label, fn) { var b = h('button', { 'class': 'btn', type: 'button' }, label); b.addEventListener('click', fn); return b; }
   function res(box) { var r = h('div', { 'class': 'res' }); box.appendChild(r); return r; }
+  /* Date entry as three plain fields (DD / MM / YYYY) — mobile fix, 2026-12-24.
+     The native date control renders its segments in the phone's own locale order
+     (often MM/DD/YYYY) and silently scrambles day-first typing into a wrong date,
+     so every tool whose answer depends on a typed date uses this instead.
+     The returned element quacks like a date input: .value reads/writes a
+     'YYYY-MM-DD' string ('' until a complete, real calendar date is entered)
+     and it accepts 'input' / 'change' listeners. */
+  function dateEntry() {
+    var wrap = h('div', { 'class': 'dentry' });
+    var dd = h('input', { 'class': 'de-d', inputmode: 'numeric', placeholder: 'DD', 'aria-label': 'Day' }); dd.type = 'text';
+    var mm = h('input', { 'class': 'de-m', inputmode: 'numeric', placeholder: 'MM', 'aria-label': 'Month' }); mm.type = 'text';
+    var yy = h('input', { 'class': 'de-y', inputmode: 'numeric', placeholder: 'YYYY', 'aria-label': 'Year' }); yy.type = 'text';
+    wrap.appendChild(dd); wrap.appendChild(h('span', { 'class': 'de-sep' }, '/'));
+    wrap.appendChild(mm); wrap.appendChild(h('span', { 'class': 'de-sep' }, '/'));
+    wrap.appendChild(yy);
+    var listeners = { input: [], change: [] };
+    function fire(t) { (listeners[t] || []).forEach(function (fn) { try { fn({ type: t, target: wrap }); } catch (e) {} }); }
+    function wire(el, max, next) {
+      el.addEventListener('input', function () {
+        el.value = el.value.replace(/\D/g, '').slice(0, max);
+        if (next && el.value.length === max) { try { next.focus(); next.select(); } catch (e) {} }
+        fire('input'); fire('change');
+      });
+      el.addEventListener('focus', function () { try { el.select(); } catch (e) {} });
+      el.addEventListener('keydown', function (e) {
+        if ((e.key === '/' || e.key === '-') && next) { e.preventDefault(); try { next.focus(); next.select(); } catch (err) {} }
+      });
+    }
+    wire(dd, 2, mm); wire(mm, 2, yy); wire(yy, 4, null);
+    wrap.addEventListener = function (t, fn) { if (listeners[t]) listeners[t].push(fn); };
+    Object.defineProperty(wrap, 'value', {
+      get: function () {
+        var d = parseInt(dd.value, 10), m = parseInt(mm.value, 10), y = parseInt(yy.value, 10);
+        if (!(d >= 1 && d <= 31 && m >= 1 && m <= 12 && y >= 1000 && y <= 9999)) return '';
+        var dt = new Date(y, m - 1, d);
+        if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return '';
+        function p(n, l) { return ('0000' + n).slice(-l); }
+        return p(y, 4) + '-' + p(m, 2) + '-' + p(d, 2);
+      },
+      set: function (v) {
+        var mt = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || '');
+        if (mt) { yy.value = mt[1]; mm.value = mt[2]; dd.value = mt[3]; }
+        else { dd.value = ''; mm.value = ''; yy.value = ''; }
+      }
+    });
+    return wrap;
+  }
+  /* Time entry as plain fields (hour / minute / AM-PM) with the same contract:
+     .value reads/writes a 24-hour 'HH:MM' string ('' until complete). */
+  function timeEntry() {
+    var wrap = h('div', { 'class': 'dentry' });
+    var hh = h('input', { 'class': 'de-d', inputmode: 'numeric', placeholder: 'HH', 'aria-label': 'Hour' }); hh.type = 'text';
+    var mi = h('input', { 'class': 'de-m', inputmode: 'numeric', placeholder: 'MM', 'aria-label': 'Minutes' }); mi.type = 'text';
+    var ap = h('select', { 'class': 'de-ap', 'aria-label': 'AM or PM' });
+    ap.appendChild(h('option', { value: 'AM' }, 'AM')); ap.appendChild(h('option', { value: 'PM' }, 'PM'));
+    wrap.appendChild(hh); wrap.appendChild(h('span', { 'class': 'de-sep' }, ':'));
+    wrap.appendChild(mi); wrap.appendChild(ap);
+    var listeners = { input: [], change: [] };
+    function fire(t) { (listeners[t] || []).forEach(function (fn) { try { fn({ type: t, target: wrap }); } catch (e) {} }); }
+    function wire(el, max, next) {
+      el.addEventListener('input', function () {
+        el.value = el.value.replace(/\D/g, '').slice(0, max);
+        if (next && el.value.length === max) { try { next.focus(); next.select(); } catch (e) {} }
+        fire('input'); fire('change');
+      });
+      el.addEventListener('focus', function () { try { el.select(); } catch (e) {} });
+    }
+    wire(hh, 2, mi); wire(mi, 2, null);
+    ap.addEventListener('change', function () { fire('input'); fire('change'); });
+    wrap.addEventListener = function (t, fn) { if (listeners[t]) listeners[t].push(fn); };
+    Object.defineProperty(wrap, 'value', {
+      get: function () {
+        var H = parseInt(hh.value, 10), M = parseInt(mi.value, 10);
+        if (!(H >= 1 && H <= 12 && M >= 0 && M <= 59)) return '';
+        var h24 = (H % 12) + (ap.value === 'PM' ? 12 : 0);
+        return ('0' + h24).slice(-2) + ':' + ('0' + M).slice(-2);
+      },
+      set: function (v) {
+        var mt = /^(\d{1,2}):(\d{2})/.exec(v || '');
+        if (mt) {
+          var H = parseInt(mt[1], 10);
+          ap.value = H >= 12 ? 'PM' : 'AM';
+          hh.value = String(H % 12 === 0 ? 12 : H % 12); mi.value = mt[2];
+        } else { hh.value = ''; mi.value = ''; ap.value = 'AM'; }
+      }
+    });
+    return wrap;
+  }
   function fmt(n) { return (Math.round(n * 100) / 100).toLocaleString('en-US'); }
   function download(url, name) { var a = h('a', { href: url, download: name }); document.body.appendChild(a); a.click(); a.remove(); }
   function fileToImg(file, cb) {
@@ -699,15 +787,19 @@
 
   /* ---------- calculators ---------- */
   function tAge(box) {
-    var d = h('input', {}); d.type = 'date';
+    var d = dateEntry();
     var r = res(box);
     function upd() {
-      if (!d.value) { r.textContent = 'Pick your date of birth.'; return; }
+      if (!d.value) {
+        var any = Array.prototype.some.call(d.querySelectorAll('input'), function (i) { return i.value !== ''; });
+        r.textContent = any ? 'Keep going — day, month, then the 4-digit year. The date must be a real calendar date.' : 'Type your date of birth — day, month, year.';
+        return;
+      }
       var a = TV.age(new Date(d.value + 'T00:00:00'), new Date());
       r.textContent = a ? ('You are ' + a.years + ' years, ' + a.months + ' months and ' + a.days + ' days old (' + a.totalDays.toLocaleString('en-US') + ' days in total).') : 'That date is in the future.';
     }
     d.addEventListener('input', upd);
-    box.appendChild(field('Date of birth', d)); upd();
+    box.appendChild(field('Date of birth (day / month / year)', d)); upd();
   }
   function tBmi(box) {
     var w = num({ placeholder: 'e.g. 70', min: 1 }), ht = num({ placeholder: 'e.g. 170', min: 1 });
@@ -1476,17 +1568,19 @@
   function tTimestamp(box) {
     var out = res(box);
     var ts = num({ placeholder: 'Unix timestamp (seconds)', step: '1' });
-    var dt = h('input', { type: 'datetime-local' });
+    var dE = dateEntry(), tE = timeEntry();
     box.appendChild(field('Unix timestamp (seconds)', ts));
     box.appendChild(btn('Convert timestamp to date', function(){
       var v = parseInt(ts.value); if (isNaN(v)) { out.textContent = 'Please enter a timestamp.'; return; }
       var d = new Date(v*1000);
       lines(out, ['Date: ' + d.toLocaleString(), 'UTC: ' + d.toUTCString()]);
     }));
-    box.appendChild(field('Pick a date & time', dt));
+    box.appendChild(field('Pick a date (day / month / year)', dE));
+    box.appendChild(field('Pick a time', tE));
     box.appendChild(btn('Convert date to timestamp', function(){
-      if (!dt.value) { out.textContent = 'Please pick a date.'; return; }
-      lines(out, ['Unix timestamp: ' + Math.floor(new Date(dt.value).getTime()/1000) + ' seconds']);
+      if (!dE.value) { out.textContent = 'Please enter a full date.'; return; }
+      var iso = dE.value + 'T' + (tE.value || '00:00');
+      lines(out, ['Unix timestamp: ' + Math.floor(new Date(iso).getTime()/1000) + ' seconds']);
     }));
     box.appendChild(btn('Current timestamp now', function(){
       lines(out, ['Now: ' + Math.floor(Date.now()/1000) + '  ·  ' + new Date().toLocaleString()]);
@@ -1557,14 +1651,14 @@
   }
   function tDateCalc(box) {
     var out = res(box);
-    var d1 = h('input', { type: 'date' }), d2 = h('input', { type: 'date' });
+    var d1 = dateEntry(), d2 = dateEntry();
     box.appendChild(field('From date', d1)); box.appendChild(field('To date', d2));
     box.appendChild(btn('Days between dates', function(){
       if (!d1.value || !d2.value) { out.textContent = 'Please pick both dates.'; return; }
       var days = Math.round(Math.abs(new Date(d2.value) - new Date(d1.value))/86400000);
       lines(out, ['Days between: ' + days, 'That is ' + (days/7).toFixed(1) + ' weeks, or about ' + (days/30.44).toFixed(1) + ' months.']);
     }));
-    var base = h('input', { type: 'date' }), n = num({ placeholder: 'Days to add (use minus to go back)', step: '1', value: '30' });
+    var base = dateEntry(), n = num({ placeholder: 'Days to add (use minus to go back)', step: '1', value: '30' });
     box.appendChild(field('Start date', base)); box.appendChild(field('Add days', n));
     box.appendChild(btn('Add days to date', function(){
       if (!base.value) { out.textContent = 'Please pick a start date.'; return; }
@@ -1737,7 +1831,7 @@
   }
   function tGoldenHour(box) {
     var out = res(box);
-    var date = h('input', { type: 'date' }); date.value = new Date().toISOString().slice(0,10);
+    var date = dateEntry(); date.value = new Date().toISOString().slice(0,10);
     var lat = num({ placeholder: 'Latitude', step: 'any', value: '25.2048' }), lng = num({ placeholder: 'Longitude', step: 'any', value: '55.2708' });
     box.appendChild(field('Date', date)); box.appendChild(field('Latitude (Dubai 25.20, Chennai 13.08)', lat)); box.appendChild(field('Longitude (Dubai 55.27, Chennai 80.27)', lng));
     box.appendChild(btn('Calculate sun times', function(){
@@ -1881,7 +1975,7 @@
   function tCallSheet(box) {
     var out = res(box);
     var prod = h('input', { type: 'text', placeholder: 'Film / project name' });
-    var date = h('input', { type: 'date' }), call = h('input', { type: 'text', placeholder: 'Call time — e.g. 6:30 AM' });
+    var date = dateEntry(), call = h('input', { type: 'text', placeholder: 'Call time — e.g. 6:30 AM' });
     var loc = h('input', { type: 'text', placeholder: 'Location' });
     var scenes = h('textarea', { rows: '4', placeholder: 'Scenes today — one per line' });
     var cast = h('textarea', { rows: '3', placeholder: 'Cast & crew — one per line' });
@@ -3329,8 +3423,8 @@
     var seller = h('input', { type: 'text', placeholder: 'Your business name' });
     var buyer = h('input', { type: 'text', placeholder: 'Customer name' });
     var qno = h('input', { type: 'text', placeholder: 'e.g. Q-2026-014' });
-    var qdate = h('input', { type: 'date' }); qdate.value = new Date().toISOString().slice(0, 10);
-    var valid = h('input', { type: 'date' });
+    var qdate = dateEntry(); qdate.value = new Date().toISOString().slice(0, 10);
+    var valid = dateEntry();
     var items = h('textarea', { rows: '5', placeholder: 'One item per line: Description, Qty, Rate\nExample:\nWebsite design, 1, 3000\nHosting setup, 1, 500' });
     var disc = num({ placeholder: 'Discount % (0 if none)', step: 'any', value: '0' });
     var tax = num({ placeholder: 'Tax / VAT % (0 if none)', step: 'any', value: '5' });
@@ -3354,7 +3448,7 @@
     var out = res(box);
     var seller = h('input', { type: 'text', placeholder: 'Your business name' });
     var rno = h('input', { type: 'text', placeholder: 'e.g. R-1042' });
-    var rdate = h('input', { type: 'date' }); rdate.value = new Date().toISOString().slice(0, 10);
+    var rdate = dateEntry(); rdate.value = new Date().toISOString().slice(0, 10);
     var from = h('input', { type: 'text', placeholder: 'Who paid you' });
     var amt = num({ placeholder: 'Amount received', step: 'any' });
     var curr = h('input', { type: 'text', value: 'AED' });
@@ -3404,8 +3498,8 @@
     var out = res(box);
     var totalSal = num({ placeholder: 'Total monthly salary', step: 'any', value: '8000' });
     var basicSal = num({ placeholder: 'Basic salary (monthly, from contract)', step: 'any', value: '4800' });
-    var start = h('input', { type: 'date' });
-    var end = h('input', { type: 'date' }); end.value = new Date().toISOString().slice(0, 10);
+    var start = dateEntry();
+    var end = dateEntry(); end.value = new Date().toISOString().slice(0, 10);
     box.appendChild(field('Total monthly salary', totalSal)); box.appendChild(field('Basic salary (monthly)', basicSal));
     box.appendChild(field('Job start date', start)); box.appendChild(field('Last working day', end));
     box.appendChild(btn('Calculate salary figures & gratuity', function () {
@@ -3433,8 +3527,8 @@
   function tLatePay(box) {
     var out = res(box);
     var amt = num({ placeholder: 'Invoice amount', step: 'any', value: '10000' });
-    var due = h('input', { type: 'date' });
-    var paid = h('input', { type: 'date' }); paid.value = new Date().toISOString().slice(0, 10);
+    var due = dateEntry();
+    var paid = dateEntry(); paid.value = new Date().toISOString().slice(0, 10);
     var rate = num({ placeholder: 'Late fee rate %', step: 'any', value: '12' });
     var period = h('select'); ['per year', 'per month'].forEach(function (o) { period.appendChild(h('option', null, o)); });
     box.appendChild(field('Invoice amount', amt)); box.appendChild(field('Due date', due)); box.appendChild(field('Payment date (today if still unpaid)', paid));
@@ -3455,7 +3549,7 @@
     var KEY = 'gearqo-expense-tracker-v1', entries = [];
     try { entries = JSON.parse(localStorage.getItem(KEY) || '[]'); if (!Array.isArray(entries)) entries = []; } catch (e) { entries = []; }
     function save() { try { localStorage.setItem(KEY, JSON.stringify(entries)); } catch (e) {} }
-    var dIn = h('input', { type: 'date' }); dIn.value = new Date().toISOString().slice(0, 10);
+    var dIn = dateEntry(); dIn.value = new Date().toISOString().slice(0, 10);
     var desc = h('input', { type: 'text', placeholder: 'e.g. Office rent — December' });
     var cat = h('select'); ['Rent', 'Salaries & Wages', 'Supplies & Materials', 'Transport', 'Marketing', 'Utilities', 'Equipment', 'Food & Hospitality', 'Other'].forEach(function (o) { cat.appendChild(h('option', null, o)); });
     var amt = num({ placeholder: 'Amount', step: 'any' });
@@ -3582,7 +3676,7 @@
   }
   function tWorkingDays(box) {
     var out = res(box);
-    var d1 = h('input', { type: 'date' }), d2 = h('input', { type: 'date' });
+    var d1 = dateEntry(), d2 = dateEntry();
     var wk = wkPicker([0, 6]);
     box.appendChild(field('From date', d1)); box.appendChild(field('To date', d2));
     box.appendChild(field('Weekend days (tick your weekly off days)', wk));
@@ -3596,7 +3690,7 @@
   }
   function tNoticePeriod(box) {
     var out = res(box);
-    var nd = h('input', { type: 'date' });
+    var nd = dateEntry();
     var days = num({ placeholder: 'Notice period in days', step: '1', value: '30' });
     var mode = h('select');
     ['Day after the notice date (usual)', 'Including the notice date'].forEach(function (o) { mode.appendChild(h('option', null, o)); });
@@ -3619,7 +3713,7 @@
   }
   function tShiftHours(box) {
     var out = res(box);
-    var st = h('input', { type: 'time' }), en = h('input', { type: 'time' });
+    var st = timeEntry(), en = timeEntry();
     var brk = num({ placeholder: 'Break minutes (e.g. 60)', step: '1', value: '60' });
     var per = num({ placeholder: 'Shifts like this per week', step: '1', value: '6' });
     var rate = num({ placeholder: 'Hourly rate (optional)', step: 'any' });
@@ -3725,7 +3819,7 @@
   function tLeavePlanner(box) {
     var out = res(box);
     var bal = num({ placeholder: 'Your current leave balance (days)', step: 'any', value: '20' });
-    var d1 = h('input', { type: 'date' }), d2 = h('input', { type: 'date' });
+    var d1 = dateEntry(), d2 = dateEntry();
     var hol = num({ placeholder: 'Public holidays inside those dates', step: '1', value: '0' });
     var wk = wkPicker([0, 6]);
     box.appendChild(field('Current leave balance (days)', bal));
@@ -3792,7 +3886,7 @@
     var cand = txt({ placeholder: 'e.g. Priya Kumar' });
     var title = txt({ placeholder: 'e.g. Sales Executive' });
     var loc = txt({ placeholder: 'e.g. Dubai, UAE' });
-    var start = h('input', { type: 'date' });
+    var start = dateEntry();
     var sal = num({ placeholder: 'Total monthly salary', step: 'any' });
     var bp = num({ placeholder: 'Basic salary % of total', step: 'any', value: '60' });
     var prob = num({ placeholder: 'Probation period (months)', step: '1', value: '6' });
@@ -4533,7 +4627,7 @@
 
   function tDailyExpenses(box) {
     var KEY = 'gearqo-hm-expenses', list = hLoad(KEY, []), seq = list.length;
-    var dIn = h('input', { type: 'date', value: hToday() });
+    var dIn = dateEntry(); dIn.value = hToday();
     var item = txt({ placeholder: 'e.g. Milk 1 litre' });
     var cat = hSel([['Milk', 'Milk'], ['Vegetables', 'Vegetables'], ['Groceries', 'Groceries'], ['Fruits', 'Fruits'], ['Meat & fish', 'Meat & fish'], ['Snacks', 'Snacks'], ['Household', 'Household items'], ['Other', 'Other']], 'Milk');
     var amt = num({ placeholder: 'Amount', min: 0, step: 'any' });
@@ -4696,7 +4790,7 @@
 
   function tMoiRecord(box) {
     var KEY = 'gearqo-moi', list = hLoad(KEY, []), seq = list.length;
-    var dIn = h('input', { type: 'date', value: hToday() });
+    var dIn = dateEntry(); dIn.value = hToday();
     var ev = txt({ placeholder: 'e.g. Housewarming, Wedding' });
     var person = txt({ placeholder: 'e.g. Kumar uncle' });
     var type = hSel([['r', 'Received'], ['g', 'Given']], 'r');
@@ -4741,7 +4835,7 @@
     var KEY = 'gearqo-fees', list = hLoad(KEY, []), seq = list.length;
     var title = txt({ placeholder: 'e.g. Term 2 fees — Divya' });
     var amt = num({ placeholder: 'Amount', min: 0, step: 'any' });
-    var due = h('input', { type: 'date' });
+    var due = dateEntry();
     var row = h('div', { 'class': 'row' }); row.appendChild(field('What is due', title)); row.appendChild(field('Amount', amt)); row.appendChild(field('Due date', due)); box.appendChild(row);
     box.appendChild(btn('＋ Add reminder', function () {
       if (!title.value.trim() || !due.value) { r.textContent = 'Enter what is due and its date first.'; return; }
@@ -4782,7 +4876,7 @@
   function tLpgTracker(box) {
     var price = num({ value: 950, min: 0, step: 'any' });
     var lastDays = num({ value: 45, min: 1, step: '1' });
-    var booked = h('input', { type: 'date', value: hToday() });
+    var booked = dateEntry(); booked.value = hToday();
     var row = h('div', { 'class': 'row' }); row.appendChild(field('Cylinder price', price)); row.appendChild(field('Last cylinder lasted (days)', lastDays)); row.appendChild(field('This cylinder booked on', booked)); box.appendChild(row);
     var r = res(box);
     function upd() {
