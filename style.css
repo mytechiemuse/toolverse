@@ -333,3 +333,8 @@ table.sheet input.scell:focus{background:#12203c;outline:1px solid #cfa14f}
 .rail-ad{top:16px;right:14px;background:rgba(5,8,15,.55);border:none;color:rgba(255,255,255,.88);font-size:9px;padding:2px 6px;border-radius:4px}
 .rail-c:hover b{text-decoration:underline}
 }
+
+/* ===== rail + footer landscape front-page images (2026-12-24) ===== */
+/* Owner: the Worldqo rail image looked too square. All three rail images are now lengthy landscape rectangles (16:9) showing each site's REAL front page (live screenshots: title + main content), so visitors see what the site looks like before clicking. Rail image height drops 280px -> 186px, matching the 332px-wide panel at 16:9. The footer "More from MyTechieMuse" strip uses the same images, so its image height grows 64px -> 120px to keep the front pages legible there too, anchored to the top so each site's title stays in frame. Slim integrated panel style, taglines, AD chip, lineup and 1880px breakpoint unchanged. */
+.rail-img{height:186px}
+.mtm-img{height:120px;object-position:center top}
