@@ -261,3 +261,33 @@ section h2{font-size:1.1rem;margin:0 0 12px;padding:9px 13px;background:#0d1526;
 .rail-tag{font-size:14px;margin-top:10px}
 .rail-cta{font-size:14px;padding:9px 19px;margin-top:13px}
 }
+
+/* ===== file transfer + designer batch (2026-12-24) ===== */
+/* Peer-to-peer file transfer UI and the designer-batch swatch grids. Static styles only — no animation, no filters, nothing that repaints on a loop. Remove this block + the nine tool folders (file-transfer, photo-palette, svg-optimizer, favicon-generator, pattern-generator, type-scale-calculator, tints-and-shades, border-radius-generator, svg-to-png) + their tools.js builders to revert. */
+.ft-note{background:rgba(236,201,135,.08);border:1px solid var(--b);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+.ft-note p{margin:5px 0}
+.ft-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 12px}
+.ft-tab{background:#1a2438;color:#e8edf5;border:1px solid var(--b);border-radius:8px;padding:10px 18px;font:inherit;font-weight:700;cursor:pointer}
+.ft-tab.on{background:linear-gradient(180deg,#f0d79a,#cfa14f);color:#171106;border-color:#cfa14f}
+.ft-drop{border:2px dashed rgba(236,201,135,.45);border-radius:14px;padding:26px 16px;text-align:center;cursor:pointer;font-weight:600}
+.ft-drop.over{border-color:#ecc987;background:rgba(236,201,135,.08)}
+.ft-code{font:700 1.9rem ui-monospace,monospace;letter-spacing:.35em;text-align:center;color:var(--a);margin:6px 0 10px}
+.ft-bar{height:14px;background:rgba(255,255,255,.09);border-radius:99px;overflow:hidden}
+.ft-bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#cfa14f,#f0d79a)}
+.ft-status{margin:10px 0 0}
+.ft-err{margin:8px 0 0;color:#ff9c9c;font-weight:600}
+.gq-swatches{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.gq-sw{flex:1 1 104px;min-height:88px;border-radius:12px;padding:10px;display:flex;flex-direction:column;justify-content:flex-end;cursor:pointer;border:1px solid rgba(255,255,255,.18);font-weight:700;font-size:13px;word-break:break-all}
+
+/* homemakers welcome banner + everyday list tools (added with the Everyday/Homemakers batch) */
+.hw-banner{background:linear-gradient(135deg,rgba(244,167,187,.20),rgba(207,161,79,.16));border:1px solid rgba(244,167,187,.5);border-radius:16px;padding:20px 22px;margin:0 0 18px}
+.hw-banner h3{margin:0 0 6px;font-size:1.45rem;color:#ffd9a8}
+.hw-banner p{margin:0;color:#f3e3d3;font-size:15px;line-height:1.55}
+.xr{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--b);border-radius:10px;margin-top:8px;background:rgba(255,255,255,.03)}
+.xr .xg{flex:1}
+.xr.done .xg{opacity:.55;text-decoration:line-through}
+.xdel{background:none;border:1px solid var(--b);color:#ff9c9c;border-radius:8px;padding:4px 10px;cursor:pointer;font:inherit}
+.badge{font-size:12.5px;font-weight:700;border:1px solid var(--b);border-radius:99px;padding:3px 10px;white-space:nowrap}
+.badge.ok{color:#8be89b}
+.badge.warn{color:#ffb86b}
+.badge.bad{color:#ff9c9c}
