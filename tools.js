@@ -2985,7 +2985,8 @@
   }
 
   /* ---------- file transfer (peer-to-peer, 2026-12-24) ---------- */
-  var FT_CHUNK = 65536, FT_WINDOW = 1048576, FT_ACK_EVERY = 8;
+  var FT_CHUNK = 65536, FT_CHUNK_BIG = 262144, FT_WINDOW = 1048576, FT_ACK_EVERY = 8;
+  var FT_BUF_HIGH = 8388608, FT_AHEAD = 67108864;
   var FT_ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
   function ftCode() {
     var a = 'abcdefghjkmnpqrstuvwxyz23456789', s = '', r = new Uint32Array(6), i;
@@ -3022,29 +3023,44 @@
       onCtl: null, onBin: null, onClose: null,
       sendCtl: function (o) { try { conn.send(o); } catch (e) {} },
       sendBin: function (b) { try { conn.send(b); } catch (e) {} },
-      close: function () { try { conn.close(); } catch (e) {} }
+      close: function () { try { conn.close(); } catch (e) {} },
+      /* PeerJS splits/reassembles big payloads itself, so large chunks are safe here.
+         buffered() reads the real RTCDataChannel send queue (PeerJS exposes it as
+         conn.dataChannel) so the pump can pace on bufferedAmount. */
+      chunkSize: FT_CHUNK_BIG,
+      buffered: function () { var dc = conn.dataChannel; return (dc && typeof dc.bufferedAmount === 'number') ? dc.bufferedAmount : null; }
     };
     conn.on('data', function (d) { ftNormalise(d, t); });
     conn.on('close', function () { if (t.onClose) t.onClose(); });
     return t;
   }
-  function ftDcTransport(dc) {
+  function ftDcTransport(dc, maxMsg) {
+    var cs = FT_CHUNK;
+    if (maxMsg && maxMsg > 0) cs = Math.max(16384, Math.min(FT_CHUNK_BIG, maxMsg));
     var t = {
       onCtl: null, onBin: null, onClose: null,
       sendCtl: function (o) { try { dc.send(JSON.stringify(o)); } catch (e) {} },
       sendBin: function (b) { try { dc.send(b); } catch (e) {} },
-      close: function () { try { dc.close(); } catch (e) {} }
+      close: function () { try { dc.close(); } catch (e) {} },
+      chunkSize: cs,
+      buffered: function () { return (typeof dc.bufferedAmount === 'number') ? dc.bufferedAmount : null; }
     };
     dc.onmessage = function (e) { ftNormalise(e.data, t); };
     dc.onclose = function () { if (t.onClose) t.onClose(); };
     return t;
   }
-  function ftPump(sendBin, file, getAcked, onProgress, isDead) {
-    var offset = 0;
+  function ftPump(sendBin, file, getAcked, getBuffered, chunkSize, onProgress, isDead) {
+    var offset = 0, cs = chunkSize || FT_CHUNK;
     function step() {
       if (isDead() || offset >= file.size) return;
-      if (offset - getAcked() >= FT_WINDOW) { setTimeout(step, 30); return; }
-      var slice = file.slice(offset, offset + FT_CHUNK);
+      if (getBuffered) {
+        /* bufferedAmount pacing: keep the channel's send queue usefully full so the
+           connection runs at full speed, pause when it backs up past FT_BUF_HIGH,
+           and never run more than FT_AHEAD bytes ahead of the receiver's acks. */
+        var b = getBuffered();
+        if ((b !== null && b > FT_BUF_HIGH) || offset - getAcked() >= FT_AHEAD) { setTimeout(step, 20); return; }
+      } else if (offset - getAcked() >= FT_WINDOW) { setTimeout(step, 30); return; }
+      var slice = file.slice(offset, offset + cs);
       slice.arrayBuffer().then(function (buf) {
         if (isDead()) return;
         sendBin(buf);
@@ -3072,6 +3088,7 @@
         t0 = Date.now();
         ui.status('Sending… keep this page open until it finishes.');
         pump = ftPump(function (b) { t.sendBin(b); }, file, function () { return acked; },
+          t.buffered ? function () { return t.buffered(); } : null, t.chunkSize || FT_CHUNK,
           function (sent) { ui.progress(sent, acked, file.size, t0); }, function () { return dead; });
         iv = setInterval(function () {
           if (dead) { clearInterval(iv); return; }
@@ -3090,36 +3107,110 @@
     };
     return handle;
   }
+  function ftDiskSupported() { return typeof window.showSaveFilePicker === 'function'; }
+  /* Asks the receiver where the file should go BEFORE any bytes move. On Chromium
+     (showSaveFilePicker) they can pick a save location and the file is then streamed
+     straight to disk; everywhere else done(null) selects the in-memory flow.
+     done(writable) is called exactly once per user choice. */
+  function ftPrepareSaveUI(wrap, say, meta, done) {
+    if (!ftDiskSupported()) { done(null); return; }
+    wrap.innerHTML = '';
+    wrap.style.display = 'block';
+    wrap.appendChild(h('p', { style: 'margin:0 0 8px' }, '💾 This browser can save the file straight to disk as it arrives — best for big files, because nothing is held in memory. Pick where to save it and the transfer starts.'));
+    var bDisk = btn('Choose where to save', function () {
+      bDisk.disabled = true; bMem.disabled = true;
+      var opts = { suggestedName: String(meta.name || 'download').replace(/[\\/:*?"<>|]/g, '_') };
+      window.showSaveFilePicker(opts).then(function (handle) { return handle.createWritable(); }).then(function (w) {
+        wrap.innerHTML = ''; wrap.style.display = 'none';
+        done(w);
+      }).catch(function (err) {
+        bDisk.disabled = false; bMem.disabled = false;
+        if (err && err.name === 'AbortError') say('Save cancelled — choose where to save, or receive in memory instead.');
+        else say('That save place could not be used — try again, or receive in memory instead.');
+      });
+    });
+    var bMem = btn('Receive in memory instead', function () {
+      wrap.innerHTML = ''; wrap.style.display = 'none';
+      done(null);
+    });
+    wrap.appendChild(bDisk);
+    wrap.appendChild(h('span', { style: 'display:inline-block;width:8px' }));
+    wrap.appendChild(bMem);
+  }
   function ftAttachReceiver(t, ui) {
-    var meta = null, parts = [], received = 0, sinceAck = 0, finished = false;
+    var meta = null, received = 0, sinceAck = 0, finished = false;
+    var sink = null, sinkIsDisk = false, sinkReady = false;
+    var writeChain = Promise.resolve(), writeErr = null;
+    function memSink() {
+      var parts = [];
+      return {
+        write: function (buf) { parts.push(buf); },
+        settle: function () { var b = new Blob(parts, { type: (meta && meta.type) || 'application/octet-stream' }); parts = []; return Promise.resolve(b); },
+        abort: function () { parts = []; }
+      };
+    }
+    function diskSink(w) {
+      return {
+        write: function (buf) { return w.write(buf); },
+        settle: function () { return w.close().then(function () { return null; }); },
+        abort: function () { try { var p = w.abort(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
+      };
+    }
     function finish() {
       if (finished || !meta) return;
       finished = true;
-      var blob = new Blob(parts, { type: meta.type || 'application/octet-stream' });
-      parts = [];
-      t.sendCtl({ t: 'got' });
-      ui.download(blob, meta);
+      writeChain.then(function () {
+        if (writeErr) {
+          if (sink && sink.abort) sink.abort();
+          ui.error('Saving the file failed part-way (' + (writeErr.name || 'error') + '). Any partial copy is incomplete — delete it and try again, or receive in memory instead.');
+          return;
+        }
+        sink.settle().then(function (blob) {
+          t.sendCtl({ t: 'got' });
+          if (blob) ui.download(blob, meta);
+          else if (ui.savedDisk) ui.savedDisk(meta);
+          else ui.status('✅ The whole file has arrived and was saved to disk.');
+        }, function () { ui.error('The file arrived but could not be finished on disk. Try again, or receive in memory instead.'); });
+      });
     }
     t.onCtl = function (m) {
       if (!m) return;
       if (m.t === 'meta') {
-        meta = m; parts = []; received = 0; sinceAck = 0; finished = false;
+        meta = m; received = 0; sinceAck = 0; finished = false;
+        sink = null; sinkIsDisk = false; sinkReady = false; writeErr = null; writeChain = Promise.resolve();
         ui.fileInfo(m);
-        ui.status('Receiving… keep this page open.');
-        t.sendCtl({ t: 'ready' });
+        var begin = function (w) {
+          sinkIsDisk = !!w;
+          sink = w ? diskSink(w) : memSink();
+          sinkReady = true;
+          ui.status('Receiving… keep this page open.');
+          t.sendCtl({ t: 'ready' });
+        };
+        if (ui.prepareSave) { ui.status('Your file is ready to receive — choose how to save it first.'); ui.prepareSave(m, begin); }
+        else begin(null);
       } else if (m.t === 'fin') {
         if (meta && received >= meta.size) finish();
       }
     };
     t.onBin = function (buf) {
-      if (!meta || finished) return;
-      parts.push(buf); received += buf.byteLength; sinceAck++;
+      if (!meta || finished || !sinkReady) return;
+      received += buf.byteLength; sinceAck++;
+      /* writes are chained so disk writes stay in order and acks only count bytes
+         that are actually stored, not just arrived */
+      writeChain = writeChain.then(function () { return sink.write(buf); }).catch(function (e) { if (!writeErr) writeErr = e; });
       ui.progress(received, meta.size);
-      if (sinceAck >= FT_ACK_EVERY || received >= meta.size) { sinceAck = 0; t.sendCtl({ t: 'ack', bytes: received }); }
+      if (sinceAck >= FT_ACK_EVERY || received >= meta.size) {
+        sinceAck = 0;
+        var upto = received;
+        writeChain.then(function () { if (!writeErr) t.sendCtl({ t: 'ack', bytes: upto }); });
+      }
       if (received >= meta.size) finish();
     };
     t.onClose = function () {
-      if (!finished) ui.error('The connection closed before the file arrived completely. Ask the sender to make a fresh link and try again.');
+      if (!finished) {
+        if (sink && sinkIsDisk) sink.abort();
+        ui.error('The connection closed before the file arrived completely. Ask the sender to make a fresh link and try again.');
+      }
     };
     t.sendCtl({ t: 'hello' });
   }
@@ -3174,8 +3265,113 @@
         var a = h('a', { href: url, download: m.name, 'class': 'btn', style: 'display:inline-block;text-decoration:none' }, '⬇ Download ' + m.name + ' (' + TV.fmtBytes(blob.size) + ')');
         dlWrap.appendChild(a);
         dlWrap.style.display = 'block';
+      },
+      prepareSave: function (m, done) {
+        ftPrepareSaveUI(dlWrap, function (msg) { st.textContent = msg; }, m, done);
+      },
+      savedDisk: function (m) {
+        st.textContent = '✅ The whole file has arrived and was saved straight to disk as “' + m.name + '”. You can close this page now.';
+        prog.set(1, 'Complete: ' + TV.fmtBytes(m.size) + ' — saved to disk');
+        dlWrap.innerHTML = '';
+        dlWrap.style.display = 'none';
       }
     };
+  }
+  /* ---------- dedicated receive screen (share-link arrivals, 2026-12-25) ----------
+     Opening a share link (#c=CODE, inside the Gearqo PWA scope, so on Android it
+     opens inside the installed Gearqo app) lands on this clean receive-only view:
+     file name + size, progress, save choice — no tool chrome. The code flow below
+     it on the page keeps working exactly as before. */
+  function ftReceiveScreen(code, hasPeer) {
+    var scr = h('div', { 'class': 'rs-overlay', id: 'ftRecvScreen' });
+    var card = h('div', { 'class': 'rs-card' });
+    card.appendChild(h('div', { 'class': 'rs-ic' }, '📥'));
+    card.appendChild(h('h2', { 'class': 'rs-h' }, 'You\u2019re receiving a file'));
+    card.appendChild(h('p', { 'class': 'rs-sub' }, 'It travels directly from the sender\u2019s device to yours — never uploaded or stored anywhere.'));
+    var info = h('div', { 'class': 'rs-info' });
+    var prog = ftProgressEls();
+    var actions = h('div', { 'class': 'rs-actions' });
+    var dl = h('div', { 'class': 'rs-dl' });
+    var status = h('p', { 'class': 'ft-status rs-status' }, 'Connecting…');
+    var err = h('p', { 'class': 'ft-err rs-err' });
+    var retry = btn('Connect again', function () { rsConnect(); });
+    retry.style.display = 'none';
+    card.appendChild(info);
+    card.appendChild(prog.el);
+    card.appendChild(actions);
+    card.appendChild(dl);
+    card.appendChild(status);
+    card.appendChild(err);
+    card.appendChild(retry);
+    card.appendChild(h('p', { 'class': 'rs-keep' }, '🔒 Keep this page open until the transfer finishes — if it closes, the transfer stops and nothing is kept.'));
+    var full = h('button', { type: 'button', 'class': 'rs-full' }, 'Use the full File Transfer tool instead');
+    full.addEventListener('click', function () {
+      if (rsPeer) { try { rsPeer.destroy(); } catch (e) {} }
+      if (scr.parentNode) scr.parentNode.removeChild(scr);
+    });
+    card.appendChild(full);
+    scr.appendChild(card);
+    document.body.appendChild(scr);
+
+    var ui = {
+      status: function (m) { status.textContent = m; err.textContent = ''; },
+      error: function (m) { err.textContent = m; retry.style.display = 'inline-block'; },
+      fileInfo: function (m) {
+        info.innerHTML = '';
+        info.appendChild(h('p', { style: 'margin:0;font-weight:700;font-size:17px' }, '📄 ' + m.name));
+        info.appendChild(h('p', { style: 'margin:4px 0 0' }, 'Size: ' + TV.fmtBytes(m.size) + (m.type ? ' · Type: ' + m.type : '')));
+        info.style.display = 'block';
+        prog.show(); prog.set(0, 'Starting…');
+      },
+      progress: function (got, size) {
+        prog.show();
+        prog.set(size ? got / size : 0, 'Received ' + Math.round((size ? got / size : 0) * 100) + '% (' + TV.fmtBytes(got) + ' of ' + TV.fmtBytes(size) + ')');
+      },
+      prepareSave: function (m, done) { ftPrepareSaveUI(actions, function (msg) { status.textContent = msg; }, m, done); },
+      download: function (blob, m) {
+        status.textContent = '✅ The whole file has arrived. Save it now — nothing is kept after you close this page.';
+        prog.set(1, 'Complete: ' + TV.fmtBytes(blob.size));
+        dl.innerHTML = '';
+        var url = URL.createObjectURL(blob);
+        dl.appendChild(h('a', { href: url, download: m.name, 'class': 'btn', style: 'display:inline-block;text-decoration:none' }, '⬇ Download ' + m.name + ' (' + TV.fmtBytes(blob.size) + ')'));
+        dl.style.display = 'block';
+      },
+      savedDisk: function (m) {
+        status.textContent = '✅ Saved straight to your device as “' + m.name + '”. You can close this page now.';
+        prog.set(1, 'Complete: ' + TV.fmtBytes(m.size) + ' — saved to disk');
+        actions.innerHTML = '';
+      }
+    };
+
+    var rsPeer = null, rsTimer = null;
+    function rsConnect() {
+      err.textContent = ''; retry.style.display = 'none';
+      if (!hasPeer) { err.textContent = 'The automatic link service could not be loaded on this device. Use the full tool (link below) — its backup code way needs no service at all.'; return; }
+      if (rsPeer) { try { rsPeer.destroy(); } catch (e) {} }
+      status.textContent = 'Connecting…';
+      var gotMeta = false;
+      rsPeer = new Peer();
+      rsPeer.on('open', function () {
+        var conn = rsPeer.connect('gearqo-ft-' + code, { reliable: true });
+        conn.on('open', function () {
+          status.textContent = 'Connected — waiting for the file…';
+          var ui2 = Object.create(ui);
+          ui2.fileInfo = function (mm) { gotMeta = true; ui.fileInfo(mm); };
+          ftAttachReceiver(ftPeerTransport(conn), ui2);
+          clearTimeout(rsTimer);
+          rsTimer = setTimeout(function () {
+            if (!gotMeta) { err.textContent = 'Connected, but no file arrived. Ask the sender to check their page is still open with the file chosen.'; retry.style.display = 'inline-block'; }
+          }, 25000);
+        });
+        conn.on('error', function () { err.textContent = 'The connection failed. Check your internet and try again.'; retry.style.display = 'inline-block'; });
+      });
+      rsPeer.on('error', function (e) {
+        if (e.type === 'peer-unavailable') err.textContent = 'That link is not live. Make sure the sender still has their page open, then connect again.';
+        else err.textContent = 'Could not connect (' + e.type + '). Check your internet, or use the full tool\u2019s backup code way.';
+        retry.style.display = 'inline-block';
+      });
+    }
+    rsConnect();
   }
 
   function tFileTransfer(box) {
@@ -3184,7 +3380,7 @@
     note.appendChild(h('p', null, '📡 Your file travels directly from this device to the other person\u2019s device — it is never uploaded to, or stored on, any server. Gearqo only helps the two browsers find each other.'));
     note.appendChild(h('p', null, '⏰ Both people must keep this page open at the same time. If either page closes, the transfer stops.'));
     note.appendChild(h('p', null, '🔑 Share the link or code only with the person you mean to send to — anyone who has it can receive the file while your page is open.'));
-    note.appendChild(h('p', null, 'Honest limits: the whole file is held in memory on both devices while it moves. Files up to a few hundred MB are usually fine; a file over about 1–2 GB can fail on a phone or a low-memory computer — for those, a cable or a shared drive is still the safer choice. Speed depends on both connections.'));
+    note.appendChild(h('p', null, 'Honest limits: in Chrome or Edge the receiver can save the file straight to disk as it arrives, so even very large files move safely. In other browsers the whole file is held in memory on the receiving device while it moves — files up to a few hundred MB are usually fine there, but a file over about 1–2 GB can fail on a phone or a low-memory computer. Speed depends on both connections.'));
     box.appendChild(note);
 
     var tabs = h('div', { 'class': 'ft-tabs' });
@@ -3283,7 +3479,7 @@
         var dc = mpc.createDataChannel('gearqo-file');
         dc.binaryType = 'arraybuffer';
         dc.onopen = function () {
-          mTransport = ftDcTransport(dc);
+          mTransport = ftDcTransport(dc, (mpc && mpc.sctp) ? mpc.sctp.maxMessageSize : 0);
           mStatus.textContent = 'Connected! Now tap “Send the file”.';
           if (mSendBtn) mSendBtn.disabled = false;
         };
@@ -3402,6 +3598,7 @@
       codeIn.value = m[1].toUpperCase();
       showTab(false);
       rStatus.textContent = 'A file is being shared with you — tap Connect to receive it.';
+      ftReceiveScreen(m[1].toLowerCase(), hasPeer);
     }
     if (!hasPeer) {
       sStatus.textContent = 'Note: the automatic link service did not load on this device — the backup code way (below, in each tab) still works and needs no service.';
@@ -4165,6 +4362,61 @@
     /* seeded random so the design is stable while typing */
     function rng(seed) { var a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
+    /* ---- richness pass (2026-12-25): shading, glow, grain, vignette, gold foil ---- */
+    function hx(c) { var n = parseInt(c.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+    function mixc(c1, c2, t) { var a = hx(c1), b = hx(c2); return 'rgb(' + Math.round(a[0] + (b[0] - a[0]) * t) + ',' + Math.round(a[1] + (b[1] - a[1]) * t) + ',' + Math.round(a[2] + (b[2] - a[2]) * t) + ')'; }
+    function lighten(c, t) { return mixc(c, '#ffffff', t); }
+    function darken(c, t) { return mixc(c, '#000000', t); }
+    function glowC(cx, x, y, r, rgb, alpha) {
+      if (r <= 0) return;
+      cx.save();
+      var g = cx.createRadialGradient(x, y, 1, x, y, r);
+      g.addColorStop(0, 'rgba(' + rgb + ',' + alpha + ')');
+      g.addColorStop(1, 'rgba(' + rgb + ',0)');
+      cx.fillStyle = g; cx.fillRect(x - r, y - r, r * 2, r * 2);
+      cx.restore();
+    }
+    var grainTile = null;
+    function grain(cx, W, H, alpha) {
+      if (!grainTile) {
+        /* small tile, upscaled smooth: soft paper mottling that PNG still compresses well */
+        grainTile = document.createElement('canvas'); grainTile.width = grainTile.height = 52;
+        var gc = grainTile.getContext('2d'), id = gc.createImageData(52, 52), dd = id.data, gr = rng(99);
+        for (var i = 0; i < dd.length; i += 4) { var v = 122 + Math.floor(gr() * 76); dd[i] = dd[i + 1] = dd[i + 2] = v; dd[i + 3] = 255; }
+        gc.putImageData(id, 0, 0);
+      }
+      cx.save(); cx.globalAlpha = alpha; cx.globalCompositeOperation = 'overlay';
+      var ts = Math.max(240, Math.round(W / 3));
+      for (var gy = 0; gy < H; gy += ts) for (var gx = 0; gx < W; gx += ts) cx.drawImage(grainTile, gx, gy, ts, ts);
+      cx.restore();
+    }
+    function vignette(cx, W, H, dark, warm) {
+      cx.save();
+      var r = Math.sqrt(W * W + H * H) * 0.62;
+      var g = cx.createRadialGradient(W / 2, H * 0.46, r * 0.40, W / 2, H * 0.46, r);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(1, warm ? 'rgba(84,52,8,' + dark + ')' : 'rgba(2,4,12,' + dark + ')');
+      cx.fillStyle = g; cx.fillRect(0, 0, W, H);
+      cx.restore();
+    }
+    function corners(cx, x, y, w, h, len, color, lw) {
+      cx.save(); cx.strokeStyle = color; cx.fillStyle = color; cx.lineWidth = lw; cx.lineCap = 'round';
+      var cs = [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]];
+      for (var i = 0; i < 4; i++) {
+        var px = cs[i][0], py = cs[i][1], sx = cs[i][2], sy = cs[i][3];
+        cx.beginPath(); cx.moveTo(px + sx * len, py); cx.lineTo(px, py); cx.lineTo(px, py + sy * len); cx.stroke();
+        cx.beginPath(); cx.arc(px + sx * len * 0.5, py + sy * len * 0.5, lw * 1.2, 0, 7); cx.fill();
+      }
+      cx.restore();
+    }
+    function finish(cx, W, H, tpl, wall) {
+      var LIGHT = { cream: 1, 'bday-cake': 1, 'ny-bubbles': 1, minimal: 1, 'gen-floral': 1 };
+      var v = LIGHT[tpl] ? 0.10 : 0.20;
+      if (tpl === 'minimal') v = 0.05;
+      if (tpl === 'eid-geo' || tpl === 'goldblack' || tpl === 'ny-gold' || tpl === 'bday-gold') v = 0.13;
+      vignette(cx, W, H, wall ? v * 0.65 : v, !!LIGHT[tpl]);
+      grain(cx, W, H, tpl === 'minimal' ? 0.03 : (LIGHT[tpl] ? 0.035 : 0.045));
+    }
     function star(cx, x, y, r, color) {
       cx.save(); cx.fillStyle = color; cx.beginPath();
       for (var i = 0; i < 10; i++) { var ang = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? r * 0.45 : r; var px = x + Math.cos(ang) * rad, py = y + Math.sin(ang) * rad; i ? cx.lineTo(px, py) : cx.moveTo(px, py); }
@@ -4185,30 +4437,39 @@
     function tree(cx, x, yBase, s, body, dark, gold) {
       /* s = height of tree */
       cx.save();
+      cx.fillStyle = 'rgba(0,0,0,.15)'; cx.beginPath(); cx.ellipse(x, yBase + s * 0.02, s * 0.36, s * 0.05, 0, 0, 7); cx.fill();
       cx.fillStyle = '#6b4226'; cx.fillRect(x - s * 0.045, yBase - s * 0.07, s * 0.09, s * 0.08);
       var tiers = [[0.50, 0.16], [0.40, 0.42], [0.29, 0.68]];
       for (var i = 0; i < 3; i++) {
         var w = s * tiers[i][0], topY = yBase - s * tiers[i][1] - s * 0.30, botY = yBase - s * tiers[i][1] + s * 0.06;
-        cx.fillStyle = i % 2 ? body : dark;
+        var tg = cx.createLinearGradient(0, topY, 0, botY);
+        tg.addColorStop(0, lighten(body, 0.18)); tg.addColorStop(0.55, body); tg.addColorStop(1, dark);
+        cx.fillStyle = tg;
         cx.beginPath(); cx.moveTo(x - w, botY); cx.lineTo(x, topY); cx.lineTo(x + w, botY);
         cx.quadraticCurveTo(x, botY + s * 0.05, x - w, botY); cx.fill();
       }
+      var gcol = hx(gold);
+      glowC(cx, x, yBase - s * 1.0, s * 0.17, gcol[0] + ',' + gcol[1] + ',' + gcol[2], 0.38);
       star(cx, x, yBase - s * 1.0, s * 0.075, gold);
       var R = rng(7), cols = ['#e63946', gold, '#f4f1de', '#e63946', gold];
       for (var b = 0; b < 14; b++) {
         var ty = yBase - s * (0.12 + R() * 0.72), tw = s * 0.46 * (1 - (yBase - ty) / s) + s * 0.05;
-        cx.fillStyle = cols[b % cols.length];
-        cx.beginPath(); cx.arc(x + (R() * 2 - 1) * tw * 0.8, ty, s * 0.021, 0, 7); cx.fill();
+        var bxc = x + (R() * 2 - 1) * tw * 0.8, bcol = cols[b % cols.length];
+        var bgx = cx.createRadialGradient(bxc - s * 0.008, ty - s * 0.008, 0.5, bxc, ty, s * 0.021);
+        bgx.addColorStop(0, lighten(bcol, 0.45)); bgx.addColorStop(0.4, bcol); bgx.addColorStop(1, darken(bcol, 0.25));
+        cx.fillStyle = bgx;
+        cx.beginPath(); cx.arc(bxc, ty, s * 0.021, 0, 7); cx.fill();
       }
       cx.restore();
     }
     function bauble(cx, x, y, r, color) {
       cx.save();
       cx.fillStyle = '#c9a227'; cx.fillRect(x - r * 0.28, y - r * 1.28, r * 0.56, r * 0.3);
-      var g = cx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.15, x, y, r);
-      g.addColorStop(0, '#ffffff'); g.addColorStop(0.25, color); g.addColorStop(1, color);
+      var g = cx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r * 1.05);
+      g.addColorStop(0, lighten(color, 0.55)); g.addColorStop(0.30, color); g.addColorStop(0.78, darken(color, 0.18)); g.addColorStop(1, darken(color, 0.42));
       cx.fillStyle = g; cx.beginPath(); cx.arc(x, y, r, 0, 7); cx.fill();
       cx.fillStyle = 'rgba(255,255,255,.75)'; cx.beginPath(); cx.arc(x - r * 0.36, y - r * 0.38, r * 0.17, 0, 7); cx.fill();
+      cx.fillStyle = 'rgba(255,255,255,.20)'; cx.beginPath(); cx.ellipse(x + r * 0.30, y + r * 0.55, r * 0.28, r * 0.13, 0.6, 0, 7); cx.fill();
       cx.restore();
     }
     function wreath(cx, x, y, r, leaf, berry, gold) {
@@ -4219,7 +4480,10 @@
         cx.fillStyle = i % 3 ? leaf : '#14532d';
         cx.beginPath(); cx.ellipse(x + Math.cos(a) * rr, y + Math.sin(a) * rr, r * 0.16, r * 0.09, a, 0, 7); cx.fill();
       }
-      for (i = 0; i < 9; i++) { a = R() * Math.PI * 2; cx.fillStyle = berry; cx.beginPath(); cx.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, r * 0.055, 0, 7); cx.fill(); }
+      for (i = 0; i < 9; i++) { a = R() * Math.PI * 2; var wx = x + Math.cos(a) * r, wy = y + Math.sin(a) * r;
+        var wg = cx.createRadialGradient(wx - r * 0.02, wy - r * 0.02, 0.5, wx, wy, r * 0.055);
+        wg.addColorStop(0, lighten(berry, 0.4)); wg.addColorStop(1, darken(berry, 0.25));
+        cx.fillStyle = wg; cx.beginPath(); cx.arc(wx, wy, r * 0.055, 0, 7); cx.fill(); }
       /* bow at bottom */
       cx.fillStyle = berry;
       cx.beginPath(); cx.moveTo(x, y + r * 1.02); cx.lineTo(x - r * 0.30, y + r * 0.82); cx.lineTo(x - r * 0.26, y + r * 1.22); cx.closePath(); cx.fill();
@@ -4230,7 +4494,9 @@
     function candle(cx, x, yBase, s, glow) {
       cx.save();
       if (glow) { var g = cx.createRadialGradient(x, yBase - s * 1.06, 2, x, yBase - s * 1.06, s * 0.85); g.addColorStop(0, 'rgba(255,190,80,.5)'); g.addColorStop(1, 'rgba(255,190,80,0)'); cx.fillStyle = g; cx.fillRect(x - s, yBase - s * 2, s * 2, s * 2.1); }
-      cx.fillStyle = '#f7f0dc'; cx.fillRect(x - s * 0.16, yBase - s * 0.82, s * 0.32, s * 0.82);
+      var cb2 = cx.createLinearGradient(x - s * 0.16, 0, x + s * 0.16, 0);
+      cb2.addColorStop(0, '#fffaf0'); cb2.addColorStop(0.6, '#f7f0dc'); cb2.addColorStop(1, '#e0d0ac');
+      cx.fillStyle = cb2; cx.fillRect(x - s * 0.16, yBase - s * 0.82, s * 0.32, s * 0.82);
       cx.fillStyle = '#e8dcc0'; cx.fillRect(x - s * 0.16, yBase - s * 0.82, s * 0.32, s * 0.09);
       cx.fillStyle = '#ffdf8a'; cx.beginPath(); cx.ellipse(x, yBase - s * 1.02, s * 0.085, s * 0.20, 0, 0, 7); cx.fill();
       cx.fillStyle = '#ff9d2e'; cx.beginPath(); cx.ellipse(x, yBase - s * 0.97, s * 0.045, s * 0.11, 0, 0, 7); cx.fill();
@@ -4238,23 +4504,30 @@
     }
     function balloon(cx, x, y, r, color) {
       cx.save();
-      var g = cx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.12, x, y, r);
-      g.addColorStop(0, '#ffffff'); g.addColorStop(0.28, color); g.addColorStop(1, color);
+      var g = cx.createRadialGradient(x - r * 0.34, y - r * 0.42, r * 0.08, x, y, r * 1.08);
+      g.addColorStop(0, lighten(color, 0.5)); g.addColorStop(0.32, color); g.addColorStop(0.75, darken(color, 0.16)); g.addColorStop(1, darken(color, 0.38));
       cx.fillStyle = g; cx.beginPath(); cx.ellipse(x, y, r * 0.82, r, 0, 0, 7); cx.fill();
-      cx.fillStyle = color; cx.beginPath(); cx.moveTo(x - r * 0.10, y + r * 0.96); cx.lineTo(x + r * 0.10, y + r * 0.96); cx.lineTo(x, y + r * 1.12); cx.closePath(); cx.fill();
+      cx.strokeStyle = 'rgba(0,0,0,.13)'; cx.lineWidth = 1.6; cx.stroke();
+      cx.fillStyle = darken(color, 0.15); cx.beginPath(); cx.moveTo(x - r * 0.10, y + r * 0.96); cx.lineTo(x + r * 0.10, y + r * 0.96); cx.lineTo(x, y + r * 1.12); cx.closePath(); cx.fill();
       cx.strokeStyle = 'rgba(255,255,255,.45)'; cx.lineWidth = 2;
       cx.beginPath(); cx.moveTo(x, y + r * 1.12); cx.quadraticCurveTo(x + r * 0.22, y + r * 1.45, x, y + r * 1.8); cx.stroke();
       cx.fillStyle = 'rgba(255,255,255,.75)'; cx.beginPath(); cx.ellipse(x - r * 0.32, y - r * 0.42, r * 0.15, r * 0.25, -0.5, 0, 7); cx.fill();
       cx.restore();
     }
     function confetti(cx, R, W, y0, y1, n, cols) {
-      for (var i = 0; i < n; i++) {
-        var x = R() * W, y = y0 + R() * (y1 - y0), s = 6 + R() * 9, a = R() * Math.PI;
-        cx.save(); cx.translate(x, y); cx.rotate(a); cx.globalAlpha = 0.55 + R() * 0.45;
-        cx.fillStyle = cols[i % cols.length];
-        if (i % 3 === 0) { cx.beginPath(); cx.arc(0, 0, s * 0.36, 0, 7); cx.fill(); }
-        else cx.fillRect(-s / 2, -s * 0.18, s, s * 0.36);
-        cx.restore();
+      /* two depth layers: small dim pieces far away, larger shaded pieces near */
+      for (var layer = 0; layer < 2; layer++) {
+        var cnt = layer ? Math.ceil(n * 0.55) : n;
+        for (var i = 0; i < cnt; i++) {
+          var x = R() * W, y = y0 + R() * (y1 - y0), s = layer ? 9 + R() * 11 : 5 + R() * 7, a = R() * Math.PI;
+          cx.save(); cx.translate(x, y); cx.rotate(a);
+          cx.globalAlpha = layer ? 0.75 + R() * 0.25 : 0.35 + R() * 0.3;
+          cx.fillStyle = layer ? cols[i % cols.length] : darken(cols[i % cols.length], 0.1);
+          if (layer) { cx.shadowColor = 'rgba(0,0,0,.25)'; cx.shadowBlur = 3; cx.shadowOffsetY = 1.5; }
+          if (i % 3 === 0) { cx.beginPath(); cx.arc(0, 0, s * 0.36, 0, 7); cx.fill(); }
+          else cx.fillRect(-s / 2, -s * 0.18, s, s * 0.36);
+          cx.restore();
+        }
       }
       cx.globalAlpha = 1;
     }
@@ -4269,20 +4542,34 @@
           t = (i + 0.5) / n;
           px = (1 - t) * (1 - t) * W * 0.03 + 2 * (1 - t) * t * W * 0.5 + t * t * W * 0.97;
           py = (1 - t) * (1 - t) * yy + 2 * (1 - t) * t * (yy + sag * 2) + t * t * yy;
-          cx.fillStyle = cols[(i + rI * 3) % cols.length];
+          var fcol = cols[(i + rI * 3) % cols.length];
+          var fg = cx.createLinearGradient(px, py, px, py + drop * 0.92);
+          fg.addColorStop(0, lighten(fcol, 0.22)); fg.addColorStop(1, darken(fcol, 0.20));
+          cx.fillStyle = fg;
           cx.beginPath(); cx.moveTo(px - W * 0.026, py); cx.lineTo(px + W * 0.026, py); cx.lineTo(px, py + drop * 0.92); cx.closePath(); cx.fill();
+          cx.fillStyle = 'rgba(255,255,255,.35)'; cx.fillRect(px - W * 0.026, py, W * 0.052, 2.5);
         }
         cx.restore();
       }
     }
     function firework(cx, x, y, r, color, R) {
       cx.save(); cx.strokeStyle = color; cx.lineCap = 'round';
+      var fgc = hx(color);
+      glowC(cx, x, y, r * 1.15, fgc[0] + ',' + fgc[1] + ',' + fgc[2], 0.20);
       for (var i = 0; i < 18; i++) {
         var a = i / 18 * Math.PI * 2 + R() * 0.2, len = r * (0.55 + R() * 0.45);
-        cx.lineWidth = 3.5; cx.globalAlpha = 0.9;
+        cx.lineWidth = 3.5; cx.globalAlpha = 0.9; cx.shadowColor = color; cx.shadowBlur = 13;
         cx.beginPath(); cx.moveTo(x + Math.cos(a) * r * 0.14, y + Math.sin(a) * r * 0.14); cx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); cx.stroke();
+        cx.shadowBlur = 0;
         cx.fillStyle = color; cx.globalAlpha = 1;
         cx.beginPath(); cx.arc(x + Math.cos(a) * len, y + Math.sin(a) * len, 3.2, 0, 7); cx.fill();
+        cx.fillStyle = 'rgba(255,255,255,.8)';
+        cx.beginPath(); cx.arc(x + Math.cos(a) * len, y + Math.sin(a) * len, 1.3, 0, 7); cx.fill();
+      }
+      for (var j = 0; j < 9; j++) {
+        var a2 = j / 9 * Math.PI * 2 + 0.3, len2 = r * 0.34;
+        cx.strokeStyle = 'rgba(255,255,255,.85)'; cx.globalAlpha = 0.7; cx.lineWidth = 2.2;
+        cx.beginPath(); cx.moveTo(x, y); cx.lineTo(x + Math.cos(a2) * len2, y + Math.sin(a2) * len2); cx.stroke();
       }
       cx.globalAlpha = 1; sparkle(cx, x, y, r * 0.16, '#ffffff', 0.95);
       cx.restore();
@@ -4307,6 +4594,8 @@
       cx.quadraticCurveTo(x + s * 0.40, yTop + s * 0.78, x + s * 0.44, yTop + s * 0.55);
       cx.quadraticCurveTo(x + s * 0.52, yTop + s * 0.30, x + s * 0.20, yTop + s * 0.07);
       cx.closePath(); cx.fill();
+      cx.fillStyle = 'rgba(255,255,255,.30)';
+      cx.beginPath(); cx.ellipse(x - s * 0.19, yTop + s * 0.48, s * 0.065, s * 0.30, 0.15, 0, 7); cx.fill();
       cx.strokeStyle = 'rgba(146,64,14,.55)'; cx.lineWidth = 2;
       [-0.22, 0, 0.22].forEach(function (off) {
         cx.beginPath(); cx.moveTo(x + off * s, yTop + s * 0.10);
@@ -4325,6 +4614,7 @@
       cx.fillStyle = glow; cx.fillRect(x - s, yBase - s * 1.3, s * 2, s * 1.6);
       cx.fillStyle = '#ffdf8a'; cx.beginPath(); cx.ellipse(x, yBase - s * 0.34, s * 0.075, s * 0.20, 0, 0, 7); cx.fill();
       cx.fillStyle = '#ff9d2e'; cx.beginPath(); cx.ellipse(x, yBase - s * 0.28, s * 0.04, s * 0.11, 0, 0, 7); cx.fill();
+      cx.fillStyle = 'rgba(255,246,200,.9)'; cx.beginPath(); cx.ellipse(x, yBase - s * 0.30, s * 0.018, s * 0.05, 0, 0, 7); cx.fill();
       var g = cx.createLinearGradient(0, yBase - s * 0.22, 0, yBase + s * 0.30);
       g.addColorStop(0, body); g.addColorStop(1, '#5f1d0e');
       cx.fillStyle = g;
@@ -4332,6 +4622,7 @@
       cx.quadraticCurveTo(x, yBase + s * 0.42, x + s * 0.5, yBase - s * 0.20);
       cx.quadraticCurveTo(x, yBase - s * 0.02, x - s * 0.5, yBase - s * 0.20); cx.fill();
       cx.fillStyle = '#ffd76a'; cx.beginPath(); cx.ellipse(x, yBase - s * 0.20, s * 0.5, s * 0.055, 0, 0, 7); cx.fill();
+      cx.fillStyle = 'rgba(0,0,0,.22)'; cx.beginPath(); cx.ellipse(x, yBase + s * 0.20, s * 0.40, s * 0.06, 0, 0, 7); cx.fill();
       cx.restore();
     }
     function geoStar(cx, x, y, r, color, alpha) {
@@ -4340,23 +4631,36 @@
       cx.closePath(); cx.fill(); cx.restore();
     }
     function flower(cx, x, y, r, petal, centre) {
-      cx.save(); cx.fillStyle = petal;
-      for (var i = 0; i < 5; i++) { var a = i / 5 * Math.PI * 2 - Math.PI / 2; cx.beginPath(); cx.ellipse(x + Math.cos(a) * r * 0.62, y + Math.sin(a) * r * 0.62, r * 0.52, r * 0.30, a, 0, 7); cx.fill(); }
-      cx.fillStyle = centre; cx.beginPath(); cx.arc(x, y, r * 0.30, 0, 7); cx.fill();
+      cx.save();
+      for (var i = 0; i < 5; i++) { var a = i / 5 * Math.PI * 2 - Math.PI / 2, ex = x + Math.cos(a) * r * 0.62, ey = y + Math.sin(a) * r * 0.62;
+        var pg = cx.createRadialGradient(x, y, r * 0.08, ex, ey, r * 0.9);
+        pg.addColorStop(0, lighten(petal, 0.28)); pg.addColorStop(1, darken(petal, 0.14));
+        cx.fillStyle = pg; cx.beginPath(); cx.ellipse(ex, ey, r * 0.52, r * 0.30, a, 0, 7); cx.fill(); }
+      var cg3 = cx.createRadialGradient(x - r * 0.1, y - r * 0.1, 0.5, x, y, r * 0.30);
+      cg3.addColorStop(0, lighten(centre, 0.35)); cg3.addColorStop(1, darken(centre, 0.2));
+      cx.fillStyle = cg3; cx.beginPath(); cx.arc(x, y, r * 0.30, 0, 7); cx.fill();
       cx.restore();
     }
     function house(cx, x, yBase, s, wall, roof, win) {
       cx.save();
-      cx.fillStyle = wall; cx.fillRect(x - s * 0.5, yBase - s * 0.62, s, s * 0.62);
-      cx.fillStyle = roof; cx.beginPath(); cx.moveTo(x - s * 0.66, yBase - s * 0.60); cx.lineTo(x, yBase - s * 1.05); cx.lineTo(x + s * 0.66, yBase - s * 0.60); cx.closePath(); cx.fill();
+      var hw = cx.createLinearGradient(0, yBase - s * 0.62, 0, yBase);
+      hw.addColorStop(0, lighten(wall, 0.13)); hw.addColorStop(1, darken(wall, 0.16));
+      cx.fillStyle = hw; cx.fillRect(x - s * 0.5, yBase - s * 0.62, s, s * 0.62);
+      var hr = cx.createLinearGradient(0, yBase - s * 1.05, 0, yBase - s * 0.60);
+      hr.addColorStop(0, lighten(roof, 0.16)); hr.addColorStop(1, darken(roof, 0.18));
+      cx.fillStyle = hr; cx.beginPath(); cx.moveTo(x - s * 0.66, yBase - s * 0.60); cx.lineTo(x, yBase - s * 1.05); cx.lineTo(x + s * 0.66, yBase - s * 0.60); cx.closePath(); cx.fill();
       cx.fillStyle = '#ffffff'; cx.beginPath(); cx.moveTo(x - s * 0.66, yBase - s * 0.60); cx.lineTo(x, yBase - s * 1.05); cx.lineTo(x + s * 0.66, yBase - s * 0.60); cx.lineTo(x + s * 0.58, yBase - s * 0.60); cx.lineTo(x, yBase - s * 0.96); cx.lineTo(x - s * 0.58, yBase - s * 0.60); cx.closePath(); cx.fill();
       cx.fillStyle = win; cx.fillRect(x - s * 0.32, yBase - s * 0.48, s * 0.20, s * 0.20); cx.fillRect(x + s * 0.12, yBase - s * 0.48, s * 0.20, s * 0.20);
+      glowC(cx, x - s * 0.22, yBase - s * 0.38, s * 0.30, '255,205,90', 0.35);
+      glowC(cx, x + s * 0.22, yBase - s * 0.38, s * 0.30, '255,205,90', 0.35);
       cx.fillStyle = '#5b3a1e'; cx.fillRect(x - s * 0.09, yBase - s * 0.34, s * 0.18, s * 0.34);
       cx.fillStyle = '#e63946'; cx.beginPath(); cx.arc(x, yBase - s * 0.78, s * 0.045, 0, 7); cx.fill();
       cx.restore();
     }
     function moon(cx, x, y, r, color) {
-      cx.save(); cx.fillStyle = color; cx.beginPath();
+      cx.save();
+      glowC(cx, x, y, r * 2.7, '250,240,200', 0.26);
+      cx.fillStyle = color; cx.beginPath();
       cx.arc(x, y, r, 0, 7); cx.arc(x + r * 0.42, y - r * 0.22, r * 0.86, 0, 7);
       cx.fill('evenodd'); cx.restore();
     }
@@ -4376,9 +4680,17 @@
       cx.save(); cx.textAlign = 'center'; cx.textBaseline = 'middle';
       if (o.shadow) { cx.shadowColor = 'rgba(0,0,0,.35)'; cx.shadowBlur = 10; cx.shadowOffsetY = 3; }
       var g = state.greet.trim() || famGreet();
-      var fs = fitFont(cx, g, W * 0.88, o.greetSize, o.greetWeight, o.greetFont);
-      cx.fillStyle = o.greetColor; cx.font = o.greetWeight + ' ' + fs + 'px ' + o.greetFont;
+      var fs = fitFont(cx, g, W * (o.gold ? 0.84 : 0.88), o.greetSize, o.greetWeight, o.greetFont);
+      if (o.gold) {
+        var gg = cx.createLinearGradient(0, yG - fs * 0.58, 0, yG + fs * 0.58);
+        gg.addColorStop(0, '#fff6cf'); gg.addColorStop(0.35, '#f7d774'); gg.addColorStop(0.58, '#c39a2e'); gg.addColorStop(0.78, '#f7e7bb'); gg.addColorStop(1, '#9c741f');
+        cx.fillStyle = gg;
+        cx.shadowColor = 'rgba(60,38,0,.45)'; cx.shadowBlur = Math.max(6, fs * 0.10); cx.shadowOffsetY = 3;
+        try { cx.letterSpacing = Math.max(1, Math.round(fs * 0.03)) + 'px'; } catch (e) {}
+      } else cx.fillStyle = o.greetColor;
+      cx.font = o.greetWeight + ' ' + fs + 'px ' + o.greetFont;
       cx.fillText(g, W / 2, yG);
+      try { cx.letterSpacing = '0px'; } catch (e) {}
       cx.shadowColor = 'transparent'; cx.shadowBlur = 0; cx.shadowOffsetY = 0;
       var y = yW;
       if (state.wish.trim()) {
@@ -4402,7 +4714,14 @@
     function render() {
       var dim = SIZES[state.size], W = dim[0], H = dim[1];
       cv.width = W; cv.height = H;
-      var cx = cv.getContext('2d');
+      /* supersample: draw the whole scene at 2x on an offscreen canvas, then
+         downscale onto the visible canvas — smoother edges and gradients,
+         while the exported PNG keeps the exact spec size. */
+      var SS = 2;
+      if (!render._oc) render._oc = document.createElement('canvas');
+      var oc = render._oc; oc.width = W * SS; oc.height = H * SS;
+      var cx = oc.getContext('2d');
+      cx.setTransform(SS, 0, 0, SS, 0, 0);
       var wall = state.size === 'wallpaper';
       var tall = H > W;
       /* text anchor points */
@@ -4424,11 +4743,13 @@
       if (tpl === 'classic') {
         var g = cx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#8f1220'); g.addColorStop(0.5, '#b01a28'); g.addColorStop(1, '#7a0d18');
         cx.fillStyle = g; cx.fillRect(0, 0, W, H);
+        glowC(cx, W / 2, artY, W * 0.54, '255,176,102', 0.20);
         cx.strokeStyle = '#e9c883'; cx.lineWidth = 5; cx.strokeRect(W * 0.035, H * 0.028, W * 0.93, H * 0.944);
         cx.lineWidth = 1.6; cx.strokeRect(W * 0.055, H * 0.045, W * 0.89, H * 0.91);
+        corners(cx, W * 0.035 + 9, H * 0.028 + 9, W * 0.93 - 18, H * 0.944 - 18, W * 0.05, '#e9c883', 3);
         for (i = 0; i < 26; i++) { x = R() * W; y = (wall ? H * 0.27 : 0) + R() * H * (wall ? 0.68 : 0.95); sparkle(cx, x, y, 5 + R() * 9, '#f7d774', 0.25 + R() * 0.4); }
         tree(cx, W / 2, artY + artS * 0.52, artS, '#1e7a46', '#14532d', '#f7d774');
-        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#f7d774', textColor: '#fdf6e0', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#f7d774', gold: true, textColor: '#fdf6e0', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
       }
       else if (tpl === 'snowy') {
         var g2 = cx.createLinearGradient(0, 0, 0, H); g2.addColorStop(0, '#0a1c38'); g2.addColorStop(0.7, '#14335f'); g2.addColorStop(1, '#1b4070');
@@ -4443,19 +4764,22 @@
       else if (tpl === 'goldblack') {
         cx.fillStyle = '#0a0a0c'; cx.fillRect(0, 0, W, H);
         cx.strokeStyle = 'rgba(201,162,39,.85)'; cx.lineWidth = 2.5; cx.strokeRect(W * 0.045, H * (tall ? 0.025 : 0.04), W * 0.91, H * (tall ? 0.95 : 0.92));
+        corners(cx, W * 0.045 + 9, H * (tall ? 0.025 : 0.04) + 9, W * 0.91 - 18, H * (tall ? 0.95 : 0.92) - 18, W * 0.045, '#c9a227', 2.5);
         for (i = 0; i < 22; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.05) + R() * H * 0.6; sparkle(cx, x, y, 4 + R() * 8, '#e9c883', 0.3 + R() * 0.45); }
         /* gold line tree */
         cx.save(); cx.strokeStyle = '#e9c883'; cx.lineWidth = 4; cx.lineJoin = 'round';
+        cx.shadowColor = 'rgba(233,200,131,.75)'; cx.shadowBlur = 12;
         var tx = W / 2, tb = artY + artS * 0.52, ts = artS;
         for (i = 0; i < 3; i++) { var w = ts * (0.50 - i * 0.105), topY = tb - ts * (0.16 + i * 0.26) - ts * 0.30, botY = tb - ts * (0.16 + i * 0.26) + ts * 0.06; cx.beginPath(); cx.moveTo(tx - w, botY); cx.lineTo(tx, topY); cx.lineTo(tx + w, botY); cx.stroke(); }
         cx.beginPath(); cx.moveTo(tx, tb); cx.lineTo(tx, tb + ts * 0.07); cx.stroke();
         star(cx, tx, tb - ts * 1.02, ts * 0.07, '#e9c883');
         cx.restore();
-        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.10, greetWeight: '700', greetFont: SERIF, greetColor: '#e9c883', textColor: '#d9c48f', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: false });
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.10, greetWeight: '700', greetFont: SERIF, greetColor: '#e9c883', gold: true, textColor: '#d9c48f', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: false });
       }
       else if (tpl === 'cream') {
         cx.fillStyle = '#faf3e2'; cx.fillRect(0, 0, W, H);
         cx.strokeStyle = '#b01218'; cx.lineWidth = 4; cx.strokeRect(W * 0.035, H * (tall ? 0.02 : 0.035), W * 0.93, H * (tall ? 0.96 : 0.93));
+        corners(cx, W * 0.035 + 9, H * (tall ? 0.02 : 0.035) + 9, W * 0.93 - 18, H * (tall ? 0.96 : 0.93) - 18, W * 0.05, '#c9a227', 3);
         var cols = ['#b01218', '#1e7a46', '#c9a227', '#b01218', '#1e7a46', '#c9a227', '#b01218'];
         var topY0 = wall ? H * 0.26 : H * 0.055;
         for (i = 0; i < 7; i++) {
@@ -4474,14 +4798,20 @@
         for (i = 0; i < 60; i++) { x = R() * W; y = R() * H; if (wall && y < H * 0.27) continue; cx.fillStyle = 'rgba(255,255,255,.5)'; cx.beginPath(); cx.arc(x, y, 2 + R() * 3.4, 0, 7); cx.fill(); }
         var fx = W / 2, fy = artY - artS * 0.06, fr = artS * 0.34;
         /* beard */
-        cx.fillStyle = '#ffffff';
+        var bdG = cx.createLinearGradient(0, fy, 0, fy + fr * 1.7);
+        bdG.addColorStop(0, '#ffffff'); bdG.addColorStop(1, '#dde5ee');
+        cx.fillStyle = bdG;
         cx.beginPath(); cx.arc(fx, fy + fr * 0.52, fr * 1.02, 0, Math.PI); cx.fill();
         for (i = 0; i < 5; i++) { cx.beginPath(); cx.arc(fx - fr * 0.8 + i * fr * 0.4, fy + fr * 0.95, fr * 0.30, 0, 7); cx.fill(); }
         cx.beginPath(); cx.arc(fx, fy + fr * 1.28, fr * 0.34, 0, 7); cx.fill();
         /* face */
-        cx.fillStyle = '#ffd9b8'; cx.beginPath(); cx.arc(fx, fy, fr, 0, 7); cx.fill();
+        var fcG = cx.createRadialGradient(fx - fr * 0.3, fy - fr * 0.35, fr * 0.15, fx, fy, fr * 1.05);
+        fcG.addColorStop(0, '#ffe9d0'); fcG.addColorStop(0.55, '#ffd9b8'); fcG.addColorStop(1, '#f2c094');
+        cx.fillStyle = fcG; cx.beginPath(); cx.arc(fx, fy, fr, 0, 7); cx.fill();
         /* hat */
-        cx.fillStyle = '#d9232e';
+        var htG = cx.createLinearGradient(0, fy - fr * 1.5, 0, fy - fr * 0.35);
+        htG.addColorStop(0, '#f0524f'); htG.addColorStop(0.6, '#d9232e'); htG.addColorStop(1, '#a3121d');
+        cx.fillStyle = htG;
         cx.beginPath(); cx.moveTo(fx - fr * 1.05, fy - fr * 0.42);
         cx.quadraticCurveTo(fx - fr * 0.9, fy - fr * 1.5, fx + fr * 0.25, fy - fr * 1.42);
         cx.quadraticCurveTo(fx + fr * 1.05, fy - fr * 1.30, fx + fr * 1.02, fy - fr * 0.55);
@@ -4492,8 +4822,10 @@
         cx.fillStyle = '#26221f';
         cx.beginPath(); cx.arc(fx - fr * 0.36, fy - fr * 0.05, fr * 0.075, 0, 7); cx.fill();
         cx.beginPath(); cx.arc(fx + fr * 0.36, fy - fr * 0.05, fr * 0.075, 0, 7); cx.fill();
-        cx.fillStyle = '#f1948a'; cx.beginPath(); cx.arc(fx - fr * 0.62, fy + fr * 0.28, fr * 0.15, 0, 7); cx.fill();
+        cx.fillStyle = '#f1948a'; cx.globalAlpha = 0.55;
+        cx.beginPath(); cx.arc(fx - fr * 0.62, fy + fr * 0.28, fr * 0.15, 0, 7); cx.fill();
         cx.beginPath(); cx.arc(fx + fr * 0.62, fy + fr * 0.28, fr * 0.15, 0, 7); cx.fill();
+        cx.globalAlpha = 1;
         cx.fillStyle = '#e2574c'; cx.beginPath(); cx.ellipse(fx, fy + fr * 0.22, fr * 0.14, fr * 0.11, 0, 0, 7); cx.fill();
         cx.fillStyle = '#ffffff';
         cx.beginPath(); cx.ellipse(fx - fr * 0.24, fy + fr * 0.44, fr * 0.30, fr * 0.13, -0.35, 0, 7); cx.fill();
@@ -4508,7 +4840,9 @@
         /* hills */
         cx.fillStyle = '#dfe9f7'; cx.beginPath(); cx.ellipse(W * 0.16, artY + artS * 0.78, W * 0.62, artS * 0.52, 0, Math.PI, 0); cx.fill();
         cx.fillStyle = '#f4f8fd'; cx.beginPath(); cx.ellipse(W * 0.88, artY + artS * 0.86, W * 0.66, artS * 0.58, 0, Math.PI, 0); cx.fill();
-        cx.fillStyle = '#eef4fc'; cx.fillRect(0, artY + artS * 0.72, W, H - (artY + artS * 0.72));
+        var vgG = cx.createLinearGradient(0, artY + artS * 0.72, 0, H);
+        vgG.addColorStop(0, '#ffffff'); vgG.addColorStop(1, '#d7e5f6');
+        cx.fillStyle = vgG; cx.fillRect(0, artY + artS * 0.72, W, H - (artY + artS * 0.72));
         var hb = artY + artS * 0.74;
         house(cx, W * 0.26, hb, W * 0.20, '#8a5a34', '#5d3a1a', '#ffd76a');
         house(cx, W * 0.55, hb + artS * 0.05, W * 0.26, '#a5713d', '#6e4520', '#ffd76a');
@@ -4545,37 +4879,45 @@
         cx.fillStyle = g8; cx.fillRect(0, 0, W, H);
         for (i = 0; i < 20; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.04) + R() * H * 0.55; sparkle(cx, x, y, 4 + R() * 7, '#f7d774', 0.22 + R() * 0.3); }
         wreath(cx, W / 2, artY - artS * 0.02, artS * 0.40, '#1e7a46', '#e63946', '#e9c883');
+        glowC(cx, W / 2, artY - artS * 0.02, artS * 0.30, '247,215,116', 0.30);
         star(cx, W / 2, artY - artS * 0.02, artS * 0.085, '#e9c883');
         candle(cx, W * 0.16, artY + artS * 0.46, artS * 0.34, true);
         candle(cx, W * 0.84, artY + artS * 0.46, artS * 0.34, true);
         candle(cx, W * 0.27, artY + artS * 0.50, artS * 0.24, true);
         candle(cx, W * 0.73, artY + artS * 0.50, artS * 0.24, true);
-        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.10, greetWeight: '700', greetFont: SERIF, greetColor: '#f7e7bb', textColor: '#f3ead2', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.10, greetWeight: '700', greetFont: SERIF, greetColor: '#f7e7bb', gold: true, textColor: '#f3ead2', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
       }
       else if (tpl === 'bday-balloons') {
         var gb1 = cx.createLinearGradient(0, 0, 0, H); gb1.addColorStop(0, '#2a1650'); gb1.addColorStop(1, '#4b2078');
         cx.fillStyle = gb1; cx.fillRect(0, 0, W, H);
-        confetti(cx, R, W, wall ? H * 0.28 : H * 0.04, H * 0.66, 46, ['#ff5d8f', '#ffd166', '#4ecdc4', '#f7f7f7', '#ff8c42']);
+        glowC(cx, W / 2, artY, W * 0.58, '168,102,255', 0.22);
+        confetti(cx, R, W, wall ? H * 0.28 : H * 0.04, H * 0.66, 54, ['#ff5d8f', '#ffd166', '#4ecdc4', '#f7f7f7', '#ff8c42']);
         balloon(cx, W * 0.20, artY - artS * 0.10, W * 0.105, '#ff5d8f');
         balloon(cx, W * 0.80, artY - artS * 0.16, W * 0.115, '#4ecdc4');
         balloon(cx, W * 0.50, artY - artS * 0.34, W * 0.085, '#ffd166');
         balloon(cx, W * 0.34, artY + artS * 0.16, W * 0.07, '#ff8c42');
         balloon(cx, W * 0.66, artY + artS * 0.12, W * 0.075, '#c77dff');
-        for (i = 0; i < 14; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.03) + R() * H * 0.5; sparkle(cx, x, y, 4 + R() * 7, '#ffe9a8', 0.3 + R() * 0.4); }
+        for (i = 0; i < 18; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.03) + R() * H * 0.5; sparkle(cx, x, y, 4 + R() * 7, '#ffe9a8', 0.3 + R() * 0.4); }
         drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.115, greetWeight: '800', greetFont: SANS, greetColor: '#ffffff', textColor: '#f3e8ff', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
       }
       else if (tpl === 'bday-cake') {
         cx.fillStyle = '#fff7e8'; cx.fillRect(0, 0, W, H);
         cx.strokeStyle = '#e8a2bf'; cx.lineWidth = 4; cx.strokeRect(W * 0.035, H * (tall ? 0.02 : 0.035), W * 0.93, H * (tall ? 0.96 : 0.93));
+        corners(cx, W * 0.035 + 9, H * (tall ? 0.02 : 0.035) + 9, W * 0.93 - 18, H * (tall ? 0.96 : 0.93) - 18, W * 0.05, '#e8a2bf', 3);
         confetti(cx, R, W, H * 0.05, H * 0.30, 30, ['#ff5d8f', '#ffd166', '#4ecdc4', '#c77dff']);
         var cb = artY + artS * 0.52, cw = W * 0.54;
         /* plate */
-        cx.fillStyle = '#e9d8b8'; cx.beginPath(); cx.ellipse(W / 2, cb + artS * 0.03, cw * 0.62, artS * 0.055, 0, 0, 7); cx.fill();
+        var plG = cx.createRadialGradient(W / 2, cb, 4, W / 2, cb + artS * 0.03, cw * 0.62);
+        plG.addColorStop(0, '#f8eed6'); plG.addColorStop(1, '#d8bf92');
+        cx.fillStyle = plG; cx.beginPath(); cx.ellipse(W / 2, cb + artS * 0.03, cw * 0.62, artS * 0.055, 0, 0, 7); cx.fill();
+        cx.fillStyle = 'rgba(0,0,0,.10)'; cx.beginPath(); cx.ellipse(W / 2, cb + artS * 0.045, cw * 0.55, artS * 0.035, 0, 0, 7); cx.fill();
         /* tiers */
         var tiersB = [[0.54, 0.30, '#ff8fab'], [0.43, 0.52, '#ffd166'], [0.32, 0.72, '#4ecdc4']];
         for (i = 0; i < 3; i++) {
           var tw3 = W * tiersB[i][0], th3 = artS * 0.20, ty3 = cb - artS * tiersB[i][1];
-          cx.fillStyle = tiersB[i][2]; roundRect(cx, W / 2 - tw3 / 2, ty3, tw3, th3, 12); cx.fill();
+          var cg2 = cx.createLinearGradient(0, ty3, 0, ty3 + th3);
+          cg2.addColorStop(0, lighten(tiersB[i][2], 0.18)); cg2.addColorStop(0.75, tiersB[i][2]); cg2.addColorStop(1, darken(tiersB[i][2], 0.15));
+          cx.fillStyle = cg2; roundRect(cx, W / 2 - tw3 / 2, ty3, tw3, th3, 12); cx.fill();
           cx.fillStyle = 'rgba(255,255,255,.85)';
           for (var dI = 0; dI < 7; dI++) { cx.beginPath(); cx.arc(W / 2 - tw3 / 2 + tw3 * (dI + 0.5) / 7, ty3 + 3, artS * 0.028, 0, 7); cx.fill(); }
         }
@@ -4588,7 +4930,7 @@
         var gb3 = cx.createLinearGradient(0, 0, 0, H); gb3.addColorStop(0, '#0f766e'); gb3.addColorStop(1, '#134e4a');
         cx.fillStyle = gb3; cx.fillRect(0, 0, W, H);
         bunting(cx, W, wall ? H * 0.285 : H * 0.055, H * 0.075, ['#ff5d8f', '#ffd166', '#4ecdc4', '#f7f7f7', '#ff8c42']);
-        confetti(cx, R, W, H * 0.30, H * 0.62, 40, ['#ffd166', '#ff5d8f', '#ffffff', '#4ecdc4']);
+        confetti(cx, R, W, H * 0.30, H * 0.62, 48, ['#ffd166', '#ff5d8f', '#ffffff', '#4ecdc4']);
         for (i = 0; i < 12; i++) { x = R() * W; y = H * 0.30 + R() * H * 0.3; sparkle(cx, x, y, 5 + R() * 8, '#ffe9a8', 0.35 + R() * 0.4); }
         star(cx, W * 0.16, artY + artS * 0.1, W * 0.028, '#ffd166');
         star(cx, W * 0.84, artY + artS * 0.1, W * 0.028, '#ffd166');
@@ -4597,16 +4939,17 @@
       else if (tpl === 'bday-gold') {
         cx.fillStyle = '#0c0a08'; cx.fillRect(0, 0, W, H);
         cx.strokeStyle = 'rgba(201,162,39,.85)'; cx.lineWidth = 2.5; cx.strokeRect(W * 0.045, H * (tall ? 0.025 : 0.04), W * 0.91, H * (tall ? 0.95 : 0.92));
+        corners(cx, W * 0.045 + 9, H * (tall ? 0.025 : 0.04) + 9, W * 0.91 - 18, H * (tall ? 0.95 : 0.92) - 18, W * 0.045, '#c9a227', 2.5);
         balloon(cx, W * 0.17, artY - artS * 0.05, W * 0.095, '#c9a227');
         balloon(cx, W * 0.83, artY - artS * 0.05, W * 0.095, '#e9c883');
         balloon(cx, W * 0.50, artY - artS * 0.30, W * 0.075, '#f7d774');
         confetti(cx, R, W, wall ? H * 0.28 : H * 0.05, H * 0.62, 34, ['#e9c883', '#c9a227', '#f7e7bb']);
-        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#e9c883', textColor: '#d9c48f', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: false });
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#e9c883', gold: true, textColor: '#d9c48f', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: false });
       }
       else if (tpl === 'ny-fireworks') {
         var gn1 = cx.createLinearGradient(0, 0, 0, H); gn1.addColorStop(0, '#050914'); gn1.addColorStop(1, '#0d1b3e');
         cx.fillStyle = gn1; cx.fillRect(0, 0, W, H);
-        for (i = 0; i < 60; i++) { x = R() * W; y = R() * H * 0.6; if (wall && y < H * 0.27) continue; cx.fillStyle = 'rgba(255,255,255,.65)'; cx.beginPath(); cx.arc(x, y, 1.6 + R() * 2, 0, 7); cx.fill(); }
+        for (i = 0; i < 75; i++) { x = R() * W; y = R() * H * 0.6; if (wall && y < H * 0.27) continue; cx.fillStyle = 'rgba(255,255,255,.65)'; cx.beginPath(); cx.arc(x, y, 1.6 + R() * 2, 0, 7); cx.fill(); }
         firework(cx, W * 0.26, artY - artS * 0.18, W * 0.155, '#ffd166', R);
         firework(cx, W * 0.74, artY - artS * 0.26, W * 0.135, '#7dd3fc', R);
         firework(cx, W * 0.52, artY + artS * 0.16, W * 0.10, '#f0abfc', R);
@@ -4615,10 +4958,11 @@
       else if (tpl === 'ny-gold') {
         cx.fillStyle = '#0a0a0c'; cx.fillRect(0, 0, W, H);
         cx.strokeStyle = 'rgba(201,162,39,.9)'; cx.lineWidth = 2.5; cx.strokeRect(W * 0.045, H * (tall ? 0.025 : 0.04), W * 0.91, H * (tall ? 0.95 : 0.92));
+        corners(cx, W * 0.045 + 9, H * (tall ? 0.025 : 0.04) + 9, W * 0.91 - 18, H * (tall ? 0.95 : 0.92) - 18, W * 0.045, '#c9a227', 2.5);
         firework(cx, W * 0.5, artY - artS * 0.12, W * 0.17, '#e9c883', R);
         for (i = 0; i < 30; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.05) + R() * H * 0.55; sparkle(cx, x, y, 4 + R() * 9, '#f7d774', 0.3 + R() * 0.5); }
         confetti(cx, R, W, H * 0.55, H * 0.68, 18, ['#e9c883', '#c9a227']);
-        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#e9c883', textColor: '#d9c48f', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: false });
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#e9c883', gold: true, textColor: '#d9c48f', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: false });
       }
       else if (tpl === 'ny-midnight') {
         var gn3 = cx.createLinearGradient(0, 0, 0, H); gn3.addColorStop(0, '#0b1030'); gn3.addColorStop(1, '#1d2a5e');
@@ -4631,17 +4975,23 @@
         var bx = 0;
         while (bx < W) { var bw = W * (0.06 + R() * 0.07), bh = artS * (0.18 + R() * 0.3); cx.fillRect(bx, skyB - bh, bw, bh + H * 0.02); bx += bw + W * 0.012; }
         cx.fillStyle = 'rgba(255,209,102,.85)';
+        cx.shadowColor = 'rgba(255,209,102,.9)'; cx.shadowBlur = 6;
         for (i = 0; i < 42; i++) { cx.fillRect(R() * W, skyB - artS * 0.34 + R() * artS * 0.3, 4, 5); }
+        cx.shadowBlur = 0;
         drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#dbeafe', textColor: '#b9cdf3', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
       }
       else if (tpl === 'ny-bubbles') {
         cx.fillStyle = '#fdf6e9'; cx.fillRect(0, 0, W, H);
         cx.strokeStyle = '#c9a227'; cx.lineWidth = 3; cx.strokeRect(W * 0.035, H * (tall ? 0.02 : 0.035), W * 0.93, H * (tall ? 0.96 : 0.93));
+        corners(cx, W * 0.035 + 9, H * (tall ? 0.02 : 0.035) + 9, W * 0.93 - 18, H * (tall ? 0.96 : 0.93) - 18, W * 0.05, '#c9a227', 3);
         for (i = 0; i < 26; i++) {
           x = R() * W; y = (wall ? H * 0.28 : H * 0.05) + R() * H * 0.55; var br = 6 + R() * 20;
-          cx.strokeStyle = 'rgba(201,162,39,.55)'; cx.lineWidth = 2;
+          var bbG = cx.createRadialGradient(x - br * 0.3, y - br * 0.35, br * 0.1, x, y, br);
+          bbG.addColorStop(0, 'rgba(255,255,255,.55)'); bbG.addColorStop(0.5, 'rgba(255,244,214,.12)'); bbG.addColorStop(1, 'rgba(201,162,39,.12)');
+          cx.fillStyle = bbG; cx.beginPath(); cx.arc(x, y, br, 0, 7); cx.fill();
+          cx.strokeStyle = 'rgba(160,124,32,.6)'; cx.lineWidth = 2;
           cx.beginPath(); cx.arc(x, y, br, 0, 7); cx.stroke();
-          cx.fillStyle = 'rgba(255,255,255,.8)'; cx.beginPath(); cx.arc(x - br * 0.3, y - br * 0.3, br * 0.18, 0, 7); cx.fill();
+          cx.fillStyle = 'rgba(255,255,255,.85)'; cx.beginPath(); cx.arc(x - br * 0.3, y - br * 0.3, br * 0.18, 0, 7); cx.fill();
         }
         confetti(cx, R, W, H * 0.06, H * 0.4, 22, ['#c9a227', '#b01218', '#e9c883']);
         firework(cx, W * 0.5, artY - artS * 0.1, W * 0.11, '#c9a227', R);
@@ -4651,14 +5001,15 @@
         var ge1 = cx.createLinearGradient(0, 0, 0, H); ge1.addColorStop(0, '#06231f'); ge1.addColorStop(1, '#0b3d33');
         cx.fillStyle = ge1; cx.fillRect(0, 0, W, H);
         cx.strokeStyle = 'rgba(201,162,39,.8)'; cx.lineWidth = 2.5; cx.strokeRect(W * 0.045, H * (tall ? 0.025 : 0.04), W * 0.91, H * (tall ? 0.95 : 0.92));
-        for (i = 0; i < 46; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.04) + R() * H * 0.5; sparkle(cx, x, y, 3 + R() * 6, '#f7e7bb', 0.25 + R() * 0.45); }
+        corners(cx, W * 0.045 + 9, H * (tall ? 0.025 : 0.04) + 9, W * 0.91 - 18, H * (tall ? 0.95 : 0.92) - 18, W * 0.045, '#c9a227', 2.5);
+        for (i = 0; i < 56; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.04) + R() * H * 0.5; sparkle(cx, x, y, 3 + R() * 6, '#f7e7bb', 0.25 + R() * 0.45); }
         moon(cx, W / 2, artY - artS * 0.26, W * 0.062, '#f7d774');
         star(cx, W / 2 + W * 0.085, artY - artS * 0.40, W * 0.020, '#f7d774');
         lantern(cx, W * 0.17, (wall ? H * 0.285 : H * 0.06), artS * 0.34, '#e9c883');
         lantern(cx, W * 0.83, (wall ? H * 0.285 : H * 0.06), artS * 0.34, '#e9c883');
         lantern(cx, W * 0.315, (wall ? H * 0.285 : H * 0.06), artS * 0.24, '#e9c883');
         lantern(cx, W * 0.685, (wall ? H * 0.285 : H * 0.06), artS * 0.24, '#e9c883');
-        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#f7e7bb', textColor: '#e6f2ec', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#f7e7bb', gold: true, textColor: '#e6f2ec', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
       }
       else if (tpl === 'eid-geo') {
         cx.fillStyle = '#0e4d3c'; cx.fillRect(0, 0, W, H);
@@ -4667,7 +5018,9 @@
           geoStar(cx, gx * gs + (gy % 2 ? gs * 0.5 : 0), gy * gs, gs * 0.30, '#e9c883', 0.13);
         }
         cx.strokeStyle = '#e9c883'; cx.lineWidth = 3; cx.strokeRect(W * 0.04, H * (tall ? 0.022 : 0.035), W * 0.92, H * (tall ? 0.956 : 0.93));
+        corners(cx, W * 0.04 + 9, H * (tall ? 0.022 : 0.035) + 9, W * 0.92 - 18, H * (tall ? 0.956 : 0.93) - 18, W * 0.05, '#e9c883', 3);
         cx.save();
+        glowC(cx, W / 2, artY, artS * 0.66, '233,200,131', 0.20);
         cx.beginPath(); cx.arc(W / 2, artY, artS * 0.46, 0, 7); cx.fillStyle = 'rgba(4,32,25,.55)'; cx.fill();
         cx.strokeStyle = '#e9c883'; cx.lineWidth = 3; cx.stroke();
         cx.beginPath(); cx.arc(W / 2, artY, artS * 0.38, 0, 7); cx.lineWidth = 1.6; cx.stroke();
@@ -4675,39 +5028,45 @@
         geoStar(cx, W / 2, artY, artS * 0.17, '#0e4d3c', 1);
         moon(cx, W / 2, artY, W * 0.035, '#f7d774');
         cx.restore();
-        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#ffe9a8', textColor: '#eaf5ee', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#ffe9a8', gold: true, textColor: '#eaf5ee', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
       }
       else if (tpl === 'diwali-diyas') {
         var gd1 = cx.createLinearGradient(0, 0, 0, H); gd1.addColorStop(0, '#2b0a12'); gd1.addColorStop(1, '#4a0e18');
         cx.fillStyle = gd1; cx.fillRect(0, 0, W, H);
-        for (i = 0; i < 30; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.04) + R() * H * 0.5; sparkle(cx, x, y, 3 + R() * 7, '#ffd76a', 0.25 + R() * 0.45); }
+        for (i = 0; i < 38; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.04) + R() * H * 0.5; sparkle(cx, x, y, 3 + R() * 7, '#ffd76a', 0.25 + R() * 0.45); }
         var db = artY + artS * 0.42;
         diya(cx, W * 0.5, db, W * 0.34, '#c1440e');
         diya(cx, W * 0.185, db + artS * 0.05, W * 0.22, '#a83208');
         diya(cx, W * 0.815, db + artS * 0.05, W * 0.22, '#a83208');
         diya(cx, W * 0.335, db - artS * 0.30, W * 0.15, '#8f2a06');
         diya(cx, W * 0.665, db - artS * 0.30, W * 0.15, '#8f2a06');
-        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#ffd76a', textColor: '#ffe9c9', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#ffd76a', gold: true, textColor: '#ffe9c9', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
       }
       else if (tpl === 'diwali-rangoli') {
         cx.fillStyle = '#1d0b2e'; cx.fillRect(0, 0, W, H);
         var rcx = W / 2, rcy = artY, rr = artS * 0.44, ri;
         var ringCols = ['#ff8c42', '#ffd166', '#ff5d8f', '#4ecdc4'];
         cx.save();
-        for (ri = 0; ri < 12; ri++) { var ra = ri / 12 * Math.PI * 2; cx.fillStyle = ringCols[ri % 4]; cx.beginPath(); cx.ellipse(rcx + Math.cos(ra) * rr * 0.82, rcy + Math.sin(ra) * rr * 0.82, rr * 0.16, rr * 0.075, ra, 0, 7); cx.fill(); }
-        cx.strokeStyle = '#ffd166'; cx.lineWidth = 3; cx.beginPath(); cx.arc(rcx, rcy, rr * 0.62, 0, 7); cx.stroke();
+        for (ri = 0; ri < 12; ri++) { var ra = ri / 12 * Math.PI * 2, pc9 = ringCols[ri % 4], px9 = rcx + Math.cos(ra) * rr * 0.82, py9 = rcy + Math.sin(ra) * rr * 0.82;
+          var rg9 = cx.createRadialGradient(px9, py9, 1, px9, py9, rr * 0.17);
+          rg9.addColorStop(0, lighten(pc9, 0.30)); rg9.addColorStop(1, darken(pc9, 0.18));
+          cx.fillStyle = rg9; cx.beginPath(); cx.ellipse(px9, py9, rr * 0.16, rr * 0.075, ra, 0, 7); cx.fill(); }
+        cx.strokeStyle = '#ffd166'; cx.shadowColor = 'rgba(255,209,102,.55)'; cx.shadowBlur = 8;
+        cx.lineWidth = 3; cx.beginPath(); cx.arc(rcx, rcy, rr * 0.62, 0, 7); cx.stroke();
         cx.lineWidth = 1.6; cx.beginPath(); cx.arc(rcx, rcy, rr * 0.52, 0, 7); cx.stroke();
+        cx.shadowBlur = 0;
         for (ri = 0; ri < 16; ri++) { var ra2 = ri / 16 * Math.PI * 2; cx.fillStyle = '#ffd166'; cx.beginPath(); cx.arc(rcx + Math.cos(ra2) * rr * 0.40, rcy + Math.sin(ra2) * rr * 0.40, rr * 0.035, 0, 7); cx.fill(); }
         cx.restore();
         diya(cx, W * 0.5, rcy + rr * 0.10, W * 0.20, '#c1440e');
         diya(cx, W * 0.13, artY + artS * 0.44, W * 0.16, '#a83208');
         diya(cx, W * 0.87, artY + artS * 0.44, W * 0.16, '#a83208');
         for (i = 0; i < 16; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.03) + R() * H * 0.45; sparkle(cx, x, y, 3 + R() * 6, '#ffd76a', 0.25 + R() * 0.4); }
-        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#ffd76a', textColor: '#f3e2ff', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#ffd76a', gold: true, textColor: '#f3e2ff', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
       }
       else if (tpl === 'gen-floral') {
         cx.fillStyle = '#fdf8ef'; cx.fillRect(0, 0, W, H);
         cx.strokeStyle = '#c9a227'; cx.lineWidth = 2.5; cx.strokeRect(W * 0.04, H * (tall ? 0.022 : 0.035), W * 0.92, H * (tall ? 0.956 : 0.93));
+        corners(cx, W * 0.04 + 9, H * (tall ? 0.022 : 0.035) + 9, W * 0.92 - 18, H * (tall ? 0.956 : 0.93) - 18, W * 0.05, '#c9a227', 2.5);
         var fc = [[0.10, 0.10], [0.90, 0.10], [0.10, 0.90], [0.90, 0.90]];
         var fTop = wall ? 0.30 : 0.10;
         fc.forEach(function (p, ix) {
@@ -4724,13 +5083,18 @@
       else { /* gen-party and any fallback */
         var gg2 = cx.createLinearGradient(0, 0, 0, H); gg2.addColorStop(0, '#3b0764'); gg2.addColorStop(1, '#7e22ce');
         cx.fillStyle = gg2; cx.fillRect(0, 0, W, H);
+        glowC(cx, W / 2, artY, W * 0.58, '190,80,255', 0.22);
         confetti(cx, R, W, wall ? H * 0.28 : H * 0.03, H * 0.64, 60, ['#ffd166', '#ff5d8f', '#4ecdc4', '#ffffff', '#ff8c42']);
         balloon(cx, W * 0.14, artY + artS * 0.05, W * 0.075, '#ff5d8f');
         balloon(cx, W * 0.86, artY + artS * 0.05, W * 0.075, '#4ecdc4');
-        for (i = 0; i < 14; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.03) + R() * H * 0.5; sparkle(cx, x, y, 4 + R() * 7, '#ffe9a8', 0.3 + R() * 0.4); }
+        for (i = 0; i < 18; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.03) + R() * H * 0.5; sparkle(cx, x, y, 4 + R() * 7, '#ffe9a8', 0.3 + R() * 0.4); }
         drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.11, greetWeight: '800', greetFont: SANS, greetColor: '#ffffff', textColor: '#f3e8ff', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
       }
+      finish(cx, W, H, tpl, wall);
       if (state.photoImg) drawPhoto(cx, W, H);
+      var vctx = cv.getContext('2d');
+      vctx.imageSmoothingEnabled = true; vctx.imageSmoothingQuality = 'high';
+      vctx.drawImage(oc, 0, 0, W, H);
     }
     function drawPhoto(cx, W, H) {
       var img = state.photoImg; if (!img) return;
