@@ -4116,20 +4116,48 @@
     run();
   }
 
-    /* ---------- Christmas Poster Maker (all artwork drawn in code; no images) ---------- */
+    /* ---------- Poster Maker — prompt-led, all occasions (all artwork drawn in code; no images) ---------- */
   function tChristmasPoster(box) {
     var out = res(box);
-    var TPLS = [
-      { id: 'classic', name: 'Classic Red & Gold' },
-      { id: 'snowy', name: 'Snowy Night' },
-      { id: 'goldblack', name: 'Gold on Black' },
-      { id: 'cream', name: 'Cream & Ornaments' },
-      { id: 'santa', name: 'Cute Santa' },
-      { id: 'village', name: 'Snow Village' },
-      { id: 'minimal', name: 'Minimal White & Gold' },
-      { id: 'wreath', name: 'Wreath & Candles' }
+    var FAMS = [
+      { id: 'christmas', name: 'Christmas', greet: 'Merry Christmas', wishPh: 'Wishing you joy, health and happiness this Christmas', tpls: [
+        { id: 'classic', name: 'Classic Red & Gold' },
+        { id: 'snowy', name: 'Snowy Night' },
+        { id: 'goldblack', name: 'Gold on Black' },
+        { id: 'cream', name: 'Cream & Ornaments' },
+        { id: 'santa', name: 'Cute Santa' },
+        { id: 'village', name: 'Snow Village' },
+        { id: 'minimal', name: 'Minimal White & Gold' },
+        { id: 'wreath', name: 'Wreath & Candles' }
+      ] },
+      { id: 'birthday', name: 'Birthday', greet: 'Happy Birthday', wishPh: 'Wishing you a wonderful day and a great year ahead', tpls: [
+        { id: 'bday-balloons', name: 'Balloons & Confetti' },
+        { id: 'bday-cake', name: 'Birthday Cake' },
+        { id: 'bday-bunting', name: 'Party Bunting' },
+        { id: 'bday-gold', name: 'Gold Celebration' }
+      ] },
+      { id: 'newyear', name: 'New Year', greet: 'Happy New Year', wishPh: 'Wishing you health, happiness and success in the year ahead', tpls: [
+        { id: 'ny-fireworks', name: 'Fireworks Night' },
+        { id: 'ny-gold', name: 'Golden Sparkle' },
+        { id: 'ny-midnight', name: 'Midnight Sky' },
+        { id: 'ny-bubbles', name: 'Champagne Bubbles' }
+      ] },
+      { id: 'eid', name: 'Eid', greet: 'Eid Mubarak', wishPh: 'Wishing you and your family peace, health and blessings', tpls: [
+        { id: 'eid-night', name: 'Crescent & Lanterns' },
+        { id: 'eid-geo', name: 'Geometric Gold' }
+      ] },
+      { id: 'diwali', name: 'Diwali', greet: 'Happy Diwali', wishPh: 'Wishing you light, health and prosperity', tpls: [
+        { id: 'diwali-diyas', name: 'Diya Lights' },
+        { id: 'diwali-rangoli', name: 'Rangoli Gold' }
+      ] },
+      { id: 'generic', name: 'Celebration', greet: 'Congratulations', wishPh: 'Wishing you every happiness', tpls: [
+        { id: 'gen-floral', name: 'Floral Frame' },
+        { id: 'gen-party', name: 'Confetti Party' }
+      ] }
     ];
-    var state = { tpl: 'classic', size: 'post', greet: 'Merry Christmas', wish: '', from: '', photoImg: null };
+    var state = { fam: 'christmas', tpl: 'classic', size: 'post', greet: 'Merry Christmas', wish: '', from: '', photoImg: null };
+    function famObj() { for (var i = 0; i < FAMS.length; i++) if (FAMS[i].id === state.fam) return FAMS[i]; return FAMS[0]; }
+    function famGreet() { return famObj().greet; }
 
     var cv = h('canvas', { style: 'max-width:100%;height:auto;border-radius:14px;box-shadow:0 10px 34px rgba(0,0,0,.45);display:block;margin:12px auto 4px' });
     var SIZES = { post: [1080, 1080], story: [1080, 1920], wallpaper: [1080, 1920] };
@@ -4208,6 +4236,115 @@
       cx.fillStyle = '#ff9d2e'; cx.beginPath(); cx.ellipse(x, yBase - s * 0.97, s * 0.045, s * 0.11, 0, 0, 7); cx.fill();
       cx.restore();
     }
+    function balloon(cx, x, y, r, color) {
+      cx.save();
+      var g = cx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.12, x, y, r);
+      g.addColorStop(0, '#ffffff'); g.addColorStop(0.28, color); g.addColorStop(1, color);
+      cx.fillStyle = g; cx.beginPath(); cx.ellipse(x, y, r * 0.82, r, 0, 0, 7); cx.fill();
+      cx.fillStyle = color; cx.beginPath(); cx.moveTo(x - r * 0.10, y + r * 0.96); cx.lineTo(x + r * 0.10, y + r * 0.96); cx.lineTo(x, y + r * 1.12); cx.closePath(); cx.fill();
+      cx.strokeStyle = 'rgba(255,255,255,.45)'; cx.lineWidth = 2;
+      cx.beginPath(); cx.moveTo(x, y + r * 1.12); cx.quadraticCurveTo(x + r * 0.22, y + r * 1.45, x, y + r * 1.8); cx.stroke();
+      cx.fillStyle = 'rgba(255,255,255,.75)'; cx.beginPath(); cx.ellipse(x - r * 0.32, y - r * 0.42, r * 0.15, r * 0.25, -0.5, 0, 7); cx.fill();
+      cx.restore();
+    }
+    function confetti(cx, R, W, y0, y1, n, cols) {
+      for (var i = 0; i < n; i++) {
+        var x = R() * W, y = y0 + R() * (y1 - y0), s = 6 + R() * 9, a = R() * Math.PI;
+        cx.save(); cx.translate(x, y); cx.rotate(a); cx.globalAlpha = 0.55 + R() * 0.45;
+        cx.fillStyle = cols[i % cols.length];
+        if (i % 3 === 0) { cx.beginPath(); cx.arc(0, 0, s * 0.36, 0, 7); cx.fill(); }
+        else cx.fillRect(-s / 2, -s * 0.18, s, s * 0.36);
+        cx.restore();
+      }
+      cx.globalAlpha = 1;
+    }
+    function bunting(cx, W, yTop, drop, cols) {
+      var rows = [0, 1];
+      for (var rI = 0; rI < rows.length; rI++) {
+        var yy = yTop + rI * drop * 1.15, sag = drop * (rI ? 0.8 : 1);
+        cx.save(); cx.strokeStyle = 'rgba(255,255,255,.65)'; cx.lineWidth = 3;
+        cx.beginPath(); cx.moveTo(W * 0.03, yy); cx.quadraticCurveTo(W * 0.5, yy + sag * 2, W * 0.97, yy); cx.stroke();
+        var n = 9, i, t, px, py;
+        for (i = 0; i < n; i++) {
+          t = (i + 0.5) / n;
+          px = (1 - t) * (1 - t) * W * 0.03 + 2 * (1 - t) * t * W * 0.5 + t * t * W * 0.97;
+          py = (1 - t) * (1 - t) * yy + 2 * (1 - t) * t * (yy + sag * 2) + t * t * yy;
+          cx.fillStyle = cols[(i + rI * 3) % cols.length];
+          cx.beginPath(); cx.moveTo(px - W * 0.026, py); cx.lineTo(px + W * 0.026, py); cx.lineTo(px, py + drop * 0.92); cx.closePath(); cx.fill();
+        }
+        cx.restore();
+      }
+    }
+    function firework(cx, x, y, r, color, R) {
+      cx.save(); cx.strokeStyle = color; cx.lineCap = 'round';
+      for (var i = 0; i < 18; i++) {
+        var a = i / 18 * Math.PI * 2 + R() * 0.2, len = r * (0.55 + R() * 0.45);
+        cx.lineWidth = 3.5; cx.globalAlpha = 0.9;
+        cx.beginPath(); cx.moveTo(x + Math.cos(a) * r * 0.14, y + Math.sin(a) * r * 0.14); cx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); cx.stroke();
+        cx.fillStyle = color; cx.globalAlpha = 1;
+        cx.beginPath(); cx.arc(x + Math.cos(a) * len, y + Math.sin(a) * len, 3.2, 0, 7); cx.fill();
+      }
+      cx.globalAlpha = 1; sparkle(cx, x, y, r * 0.16, '#ffffff', 0.95);
+      cx.restore();
+    }
+    function lantern(cx, x, yTop, s, gold) {
+      /* hangs from yTop; s = height of lantern body. Geometric only — no figures. */
+      cx.save();
+      var glow = cx.createRadialGradient(x, yTop + s * 0.55, 2, x, yTop + s * 0.55, s * 1.05);
+      glow.addColorStop(0, 'rgba(255,196,86,.45)'); glow.addColorStop(1, 'rgba(255,196,86,0)');
+      cx.fillStyle = glow; cx.fillRect(x - s * 1.1, yTop - s * 0.5, s * 2.2, s * 2.2);
+      cx.strokeStyle = gold; cx.lineWidth = 2.5;
+      cx.beginPath(); cx.moveTo(x, yTop - s * 0.42); cx.lineTo(x, yTop); cx.stroke();
+      cx.fillStyle = gold; cx.fillRect(x - s * 0.16, yTop - s * 0.02, s * 0.32, s * 0.09);
+      var grd = cx.createLinearGradient(x, yTop, x, yTop + s);
+      grd.addColorStop(0, '#ffb84d'); grd.addColorStop(0.5, '#ffdf8a'); grd.addColorStop(1, '#f59e0b');
+      cx.fillStyle = grd;
+      cx.beginPath();
+      cx.moveTo(x - s * 0.20, yTop + s * 0.07);
+      cx.quadraticCurveTo(x - s * 0.52, yTop + s * 0.30, x - s * 0.44, yTop + s * 0.55);
+      cx.quadraticCurveTo(x - s * 0.40, yTop + s * 0.78, x - s * 0.16, yTop + s * 0.90);
+      cx.lineTo(x + s * 0.16, yTop + s * 0.90);
+      cx.quadraticCurveTo(x + s * 0.40, yTop + s * 0.78, x + s * 0.44, yTop + s * 0.55);
+      cx.quadraticCurveTo(x + s * 0.52, yTop + s * 0.30, x + s * 0.20, yTop + s * 0.07);
+      cx.closePath(); cx.fill();
+      cx.strokeStyle = 'rgba(146,64,14,.55)'; cx.lineWidth = 2;
+      [-0.22, 0, 0.22].forEach(function (off) {
+        cx.beginPath(); cx.moveTo(x + off * s, yTop + s * 0.10);
+        cx.quadraticCurveTo(x + off * s * 1.5, yTop + s * 0.5, x + off * s, yTop + s * 0.88); cx.stroke();
+      });
+      cx.fillStyle = gold; cx.fillRect(x - s * 0.16, yTop + s * 0.90, s * 0.32, s * 0.08);
+      cx.strokeStyle = gold; cx.lineWidth = 2;
+      for (var i = -1; i <= 1; i++) { cx.beginPath(); cx.moveTo(x + i * s * 0.10, yTop + s * 0.98); cx.lineTo(x + i * s * 0.10, yTop + s * 1.16); cx.stroke(); }
+      cx.restore();
+    }
+    function diya(cx, x, yBase, s, body) {
+      /* s = width of the lamp */
+      cx.save();
+      var glow = cx.createRadialGradient(x, yBase - s * 0.30, 2, x, yBase - s * 0.30, s * 0.95);
+      glow.addColorStop(0, 'rgba(255,178,64,.5)'); glow.addColorStop(1, 'rgba(255,178,64,0)');
+      cx.fillStyle = glow; cx.fillRect(x - s, yBase - s * 1.3, s * 2, s * 1.6);
+      cx.fillStyle = '#ffdf8a'; cx.beginPath(); cx.ellipse(x, yBase - s * 0.34, s * 0.075, s * 0.20, 0, 0, 7); cx.fill();
+      cx.fillStyle = '#ff9d2e'; cx.beginPath(); cx.ellipse(x, yBase - s * 0.28, s * 0.04, s * 0.11, 0, 0, 7); cx.fill();
+      var g = cx.createLinearGradient(0, yBase - s * 0.22, 0, yBase + s * 0.30);
+      g.addColorStop(0, body); g.addColorStop(1, '#5f1d0e');
+      cx.fillStyle = g;
+      cx.beginPath(); cx.moveTo(x - s * 0.5, yBase - s * 0.20);
+      cx.quadraticCurveTo(x, yBase + s * 0.42, x + s * 0.5, yBase - s * 0.20);
+      cx.quadraticCurveTo(x, yBase - s * 0.02, x - s * 0.5, yBase - s * 0.20); cx.fill();
+      cx.fillStyle = '#ffd76a'; cx.beginPath(); cx.ellipse(x, yBase - s * 0.20, s * 0.5, s * 0.055, 0, 0, 7); cx.fill();
+      cx.restore();
+    }
+    function geoStar(cx, x, y, r, color, alpha) {
+      cx.save(); cx.globalAlpha = alpha; cx.fillStyle = color; cx.beginPath();
+      for (var i = 0; i < 16; i++) { var ang = -Math.PI / 2 + i * Math.PI / 8, rad = i % 2 ? r * 0.52 : r; var px = x + Math.cos(ang) * rad, py = y + Math.sin(ang) * rad; i ? cx.lineTo(px, py) : cx.moveTo(px, py); }
+      cx.closePath(); cx.fill(); cx.restore();
+    }
+    function flower(cx, x, y, r, petal, centre) {
+      cx.save(); cx.fillStyle = petal;
+      for (var i = 0; i < 5; i++) { var a = i / 5 * Math.PI * 2 - Math.PI / 2; cx.beginPath(); cx.ellipse(x + Math.cos(a) * r * 0.62, y + Math.sin(a) * r * 0.62, r * 0.52, r * 0.30, a, 0, 7); cx.fill(); }
+      cx.fillStyle = centre; cx.beginPath(); cx.arc(x, y, r * 0.30, 0, 7); cx.fill();
+      cx.restore();
+    }
     function house(cx, x, yBase, s, wall, roof, win) {
       cx.save();
       cx.fillStyle = wall; cx.fillRect(x - s * 0.5, yBase - s * 0.62, s, s * 0.62);
@@ -4238,7 +4375,7 @@
     function drawTexts(cx, W, yG, yW, yF, o) {
       cx.save(); cx.textAlign = 'center'; cx.textBaseline = 'middle';
       if (o.shadow) { cx.shadowColor = 'rgba(0,0,0,.35)'; cx.shadowBlur = 10; cx.shadowOffsetY = 3; }
-      var g = state.greet.trim() || 'Merry Christmas';
+      var g = state.greet.trim() || famGreet();
       var fs = fitFont(cx, g, W * 0.88, o.greetSize, o.greetWeight, o.greetFont);
       cx.fillStyle = o.greetColor; cx.font = o.greetWeight + ' ' + fs + 'px ' + o.greetFont;
       cx.fillText(g, W / 2, yG);
@@ -4393,7 +4530,7 @@
         star(cx, mx, mb - ms * 1.0, ms * 0.055, '#b8912a');
         cx.restore();
         cx.strokeStyle = '#c9a227'; cx.beginPath(); cx.moveTo(W * 0.30, artY + artS * 0.66); cx.lineTo(W * 0.70, artY + artS * 0.66); cx.stroke();
-        var gTxt = (state.greet.trim() || 'Merry Christmas').toUpperCase();
+        var gTxt = (state.greet.trim() || famGreet()).toUpperCase();
         cx.save(); cx.textAlign = 'center'; cx.textBaseline = 'middle';
         var fs7 = fitFont(cx, gTxt, W * 0.86, W * 0.072, '600', SERIF);
         try { cx.letterSpacing = '6px'; } catch (e) {}
@@ -4403,7 +4540,7 @@
         cx.restore();
         drawTexts(cx, W, -9999, yW, yF, { greetSize: 1, greetWeight: '700', greetFont: SERIF, greetColor: 'rgba(0,0,0,0)', textColor: '#7a7261', wishSize: W * 0.040, fromSize: W * 0.038, textFont: SANS, shadow: false });
       }
-      else { /* wreath */
+      else if (tpl === 'wreath') {
         var g8 = cx.createLinearGradient(0, 0, 0, H); g8.addColorStop(0, '#0f4030'); g8.addColorStop(1, '#082a1f');
         cx.fillStyle = g8; cx.fillRect(0, 0, W, H);
         for (i = 0; i < 20; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.04) + R() * H * 0.55; sparkle(cx, x, y, 4 + R() * 7, '#f7d774', 0.22 + R() * 0.3); }
@@ -4414,6 +4551,184 @@
         candle(cx, W * 0.27, artY + artS * 0.50, artS * 0.24, true);
         candle(cx, W * 0.73, artY + artS * 0.50, artS * 0.24, true);
         drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.10, greetWeight: '700', greetFont: SERIF, greetColor: '#f7e7bb', textColor: '#f3ead2', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+      }
+      else if (tpl === 'bday-balloons') {
+        var gb1 = cx.createLinearGradient(0, 0, 0, H); gb1.addColorStop(0, '#2a1650'); gb1.addColorStop(1, '#4b2078');
+        cx.fillStyle = gb1; cx.fillRect(0, 0, W, H);
+        confetti(cx, R, W, wall ? H * 0.28 : H * 0.04, H * 0.66, 46, ['#ff5d8f', '#ffd166', '#4ecdc4', '#f7f7f7', '#ff8c42']);
+        balloon(cx, W * 0.20, artY - artS * 0.10, W * 0.105, '#ff5d8f');
+        balloon(cx, W * 0.80, artY - artS * 0.16, W * 0.115, '#4ecdc4');
+        balloon(cx, W * 0.50, artY - artS * 0.34, W * 0.085, '#ffd166');
+        balloon(cx, W * 0.34, artY + artS * 0.16, W * 0.07, '#ff8c42');
+        balloon(cx, W * 0.66, artY + artS * 0.12, W * 0.075, '#c77dff');
+        for (i = 0; i < 14; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.03) + R() * H * 0.5; sparkle(cx, x, y, 4 + R() * 7, '#ffe9a8', 0.3 + R() * 0.4); }
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.115, greetWeight: '800', greetFont: SANS, greetColor: '#ffffff', textColor: '#f3e8ff', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+      }
+      else if (tpl === 'bday-cake') {
+        cx.fillStyle = '#fff7e8'; cx.fillRect(0, 0, W, H);
+        cx.strokeStyle = '#e8a2bf'; cx.lineWidth = 4; cx.strokeRect(W * 0.035, H * (tall ? 0.02 : 0.035), W * 0.93, H * (tall ? 0.96 : 0.93));
+        confetti(cx, R, W, H * 0.05, H * 0.30, 30, ['#ff5d8f', '#ffd166', '#4ecdc4', '#c77dff']);
+        var cb = artY + artS * 0.52, cw = W * 0.54;
+        /* plate */
+        cx.fillStyle = '#e9d8b8'; cx.beginPath(); cx.ellipse(W / 2, cb + artS * 0.03, cw * 0.62, artS * 0.055, 0, 0, 7); cx.fill();
+        /* tiers */
+        var tiersB = [[0.54, 0.30, '#ff8fab'], [0.43, 0.52, '#ffd166'], [0.32, 0.72, '#4ecdc4']];
+        for (i = 0; i < 3; i++) {
+          var tw3 = W * tiersB[i][0], th3 = artS * 0.20, ty3 = cb - artS * tiersB[i][1];
+          cx.fillStyle = tiersB[i][2]; roundRect(cx, W / 2 - tw3 / 2, ty3, tw3, th3, 12); cx.fill();
+          cx.fillStyle = 'rgba(255,255,255,.85)';
+          for (var dI = 0; dI < 7; dI++) { cx.beginPath(); cx.arc(W / 2 - tw3 / 2 + tw3 * (dI + 0.5) / 7, ty3 + 3, artS * 0.028, 0, 7); cx.fill(); }
+        }
+        candle(cx, W * 0.42, cb - artS * 0.72 + artS * 0.02, artS * 0.17, true);
+        candle(cx, W * 0.50, cb - artS * 0.72 + artS * 0.02, artS * 0.20, true);
+        candle(cx, W * 0.58, cb - artS * 0.72 + artS * 0.02, artS * 0.17, true);
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.11, greetWeight: '800', greetFont: SANS, greetColor: '#d6336c', textColor: '#7a4a21', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: false });
+      }
+      else if (tpl === 'bday-bunting') {
+        var gb3 = cx.createLinearGradient(0, 0, 0, H); gb3.addColorStop(0, '#0f766e'); gb3.addColorStop(1, '#134e4a');
+        cx.fillStyle = gb3; cx.fillRect(0, 0, W, H);
+        bunting(cx, W, wall ? H * 0.285 : H * 0.055, H * 0.075, ['#ff5d8f', '#ffd166', '#4ecdc4', '#f7f7f7', '#ff8c42']);
+        confetti(cx, R, W, H * 0.30, H * 0.62, 40, ['#ffd166', '#ff5d8f', '#ffffff', '#4ecdc4']);
+        for (i = 0; i < 12; i++) { x = R() * W; y = H * 0.30 + R() * H * 0.3; sparkle(cx, x, y, 5 + R() * 8, '#ffe9a8', 0.35 + R() * 0.4); }
+        star(cx, W * 0.16, artY + artS * 0.1, W * 0.028, '#ffd166');
+        star(cx, W * 0.84, artY + artS * 0.1, W * 0.028, '#ffd166');
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.115, greetWeight: '800', greetFont: SANS, greetColor: '#ffffff', textColor: '#d9f5ef', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+      }
+      else if (tpl === 'bday-gold') {
+        cx.fillStyle = '#0c0a08'; cx.fillRect(0, 0, W, H);
+        cx.strokeStyle = 'rgba(201,162,39,.85)'; cx.lineWidth = 2.5; cx.strokeRect(W * 0.045, H * (tall ? 0.025 : 0.04), W * 0.91, H * (tall ? 0.95 : 0.92));
+        balloon(cx, W * 0.17, artY - artS * 0.05, W * 0.095, '#c9a227');
+        balloon(cx, W * 0.83, artY - artS * 0.05, W * 0.095, '#e9c883');
+        balloon(cx, W * 0.50, artY - artS * 0.30, W * 0.075, '#f7d774');
+        confetti(cx, R, W, wall ? H * 0.28 : H * 0.05, H * 0.62, 34, ['#e9c883', '#c9a227', '#f7e7bb']);
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#e9c883', textColor: '#d9c48f', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: false });
+      }
+      else if (tpl === 'ny-fireworks') {
+        var gn1 = cx.createLinearGradient(0, 0, 0, H); gn1.addColorStop(0, '#050914'); gn1.addColorStop(1, '#0d1b3e');
+        cx.fillStyle = gn1; cx.fillRect(0, 0, W, H);
+        for (i = 0; i < 60; i++) { x = R() * W; y = R() * H * 0.6; if (wall && y < H * 0.27) continue; cx.fillStyle = 'rgba(255,255,255,.65)'; cx.beginPath(); cx.arc(x, y, 1.6 + R() * 2, 0, 7); cx.fill(); }
+        firework(cx, W * 0.26, artY - artS * 0.18, W * 0.155, '#ffd166', R);
+        firework(cx, W * 0.74, artY - artS * 0.26, W * 0.135, '#7dd3fc', R);
+        firework(cx, W * 0.52, artY + artS * 0.16, W * 0.10, '#f0abfc', R);
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#ffffff', textColor: '#c7d6f5', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+      }
+      else if (tpl === 'ny-gold') {
+        cx.fillStyle = '#0a0a0c'; cx.fillRect(0, 0, W, H);
+        cx.strokeStyle = 'rgba(201,162,39,.9)'; cx.lineWidth = 2.5; cx.strokeRect(W * 0.045, H * (tall ? 0.025 : 0.04), W * 0.91, H * (tall ? 0.95 : 0.92));
+        firework(cx, W * 0.5, artY - artS * 0.12, W * 0.17, '#e9c883', R);
+        for (i = 0; i < 30; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.05) + R() * H * 0.55; sparkle(cx, x, y, 4 + R() * 9, '#f7d774', 0.3 + R() * 0.5); }
+        confetti(cx, R, W, H * 0.55, H * 0.68, 18, ['#e9c883', '#c9a227']);
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#e9c883', textColor: '#d9c48f', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: false });
+      }
+      else if (tpl === 'ny-midnight') {
+        var gn3 = cx.createLinearGradient(0, 0, 0, H); gn3.addColorStop(0, '#0b1030'); gn3.addColorStop(1, '#1d2a5e');
+        cx.fillStyle = gn3; cx.fillRect(0, 0, W, H);
+        moon(cx, W * 0.80, wall ? H * 0.33 : H * 0.14, W * 0.05, '#f4f6fb');
+        for (i = 0; i < 70; i++) { x = R() * W; y = R() * H * 0.5; if (wall && y < H * 0.27) continue; cx.fillStyle = 'rgba(255,255,255,.6)'; cx.beginPath(); cx.arc(x, y, 1.5 + R() * 2, 0, 7); cx.fill(); }
+        firework(cx, W * 0.22, artY - artS * 0.22, W * 0.09, '#ffd166', R);
+        /* skyline silhouette along the bottom of the art zone */
+        var skyB = artY + artS * 0.52; cx.fillStyle = '#060a1c';
+        var bx = 0;
+        while (bx < W) { var bw = W * (0.06 + R() * 0.07), bh = artS * (0.18 + R() * 0.3); cx.fillRect(bx, skyB - bh, bw, bh + H * 0.02); bx += bw + W * 0.012; }
+        cx.fillStyle = 'rgba(255,209,102,.85)';
+        for (i = 0; i < 42; i++) { cx.fillRect(R() * W, skyB - artS * 0.34 + R() * artS * 0.3, 4, 5); }
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#dbeafe', textColor: '#b9cdf3', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+      }
+      else if (tpl === 'ny-bubbles') {
+        cx.fillStyle = '#fdf6e9'; cx.fillRect(0, 0, W, H);
+        cx.strokeStyle = '#c9a227'; cx.lineWidth = 3; cx.strokeRect(W * 0.035, H * (tall ? 0.02 : 0.035), W * 0.93, H * (tall ? 0.96 : 0.93));
+        for (i = 0; i < 26; i++) {
+          x = R() * W; y = (wall ? H * 0.28 : H * 0.05) + R() * H * 0.55; var br = 6 + R() * 20;
+          cx.strokeStyle = 'rgba(201,162,39,.55)'; cx.lineWidth = 2;
+          cx.beginPath(); cx.arc(x, y, br, 0, 7); cx.stroke();
+          cx.fillStyle = 'rgba(255,255,255,.8)'; cx.beginPath(); cx.arc(x - br * 0.3, y - br * 0.3, br * 0.18, 0, 7); cx.fill();
+        }
+        confetti(cx, R, W, H * 0.06, H * 0.4, 22, ['#c9a227', '#b01218', '#e9c883']);
+        firework(cx, W * 0.5, artY - artS * 0.1, W * 0.11, '#c9a227', R);
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#8a6d1f', textColor: '#6b5a2a', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: false });
+      }
+      else if (tpl === 'eid-night') {
+        var ge1 = cx.createLinearGradient(0, 0, 0, H); ge1.addColorStop(0, '#06231f'); ge1.addColorStop(1, '#0b3d33');
+        cx.fillStyle = ge1; cx.fillRect(0, 0, W, H);
+        cx.strokeStyle = 'rgba(201,162,39,.8)'; cx.lineWidth = 2.5; cx.strokeRect(W * 0.045, H * (tall ? 0.025 : 0.04), W * 0.91, H * (tall ? 0.95 : 0.92));
+        for (i = 0; i < 46; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.04) + R() * H * 0.5; sparkle(cx, x, y, 3 + R() * 6, '#f7e7bb', 0.25 + R() * 0.45); }
+        moon(cx, W / 2, artY - artS * 0.26, W * 0.062, '#f7d774');
+        star(cx, W / 2 + W * 0.085, artY - artS * 0.40, W * 0.020, '#f7d774');
+        lantern(cx, W * 0.17, (wall ? H * 0.285 : H * 0.06), artS * 0.34, '#e9c883');
+        lantern(cx, W * 0.83, (wall ? H * 0.285 : H * 0.06), artS * 0.34, '#e9c883');
+        lantern(cx, W * 0.315, (wall ? H * 0.285 : H * 0.06), artS * 0.24, '#e9c883');
+        lantern(cx, W * 0.685, (wall ? H * 0.285 : H * 0.06), artS * 0.24, '#e9c883');
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#f7e7bb', textColor: '#e6f2ec', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+      }
+      else if (tpl === 'eid-geo') {
+        cx.fillStyle = '#0e4d3c'; cx.fillRect(0, 0, W, H);
+        var gs = W * 0.16;
+        for (var gy = 0; gy < H / gs + 1; gy++) for (var gx = 0; gx < W / gs + 1; gx++) {
+          geoStar(cx, gx * gs + (gy % 2 ? gs * 0.5 : 0), gy * gs, gs * 0.30, '#e9c883', 0.13);
+        }
+        cx.strokeStyle = '#e9c883'; cx.lineWidth = 3; cx.strokeRect(W * 0.04, H * (tall ? 0.022 : 0.035), W * 0.92, H * (tall ? 0.956 : 0.93));
+        cx.save();
+        cx.beginPath(); cx.arc(W / 2, artY, artS * 0.46, 0, 7); cx.fillStyle = 'rgba(4,32,25,.55)'; cx.fill();
+        cx.strokeStyle = '#e9c883'; cx.lineWidth = 3; cx.stroke();
+        cx.beginPath(); cx.arc(W / 2, artY, artS * 0.38, 0, 7); cx.lineWidth = 1.6; cx.stroke();
+        geoStar(cx, W / 2, artY, artS * 0.30, '#e9c883', 0.9);
+        geoStar(cx, W / 2, artY, artS * 0.17, '#0e4d3c', 1);
+        moon(cx, W / 2, artY, W * 0.035, '#f7d774');
+        cx.restore();
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#ffe9a8', textColor: '#eaf5ee', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+      }
+      else if (tpl === 'diwali-diyas') {
+        var gd1 = cx.createLinearGradient(0, 0, 0, H); gd1.addColorStop(0, '#2b0a12'); gd1.addColorStop(1, '#4a0e18');
+        cx.fillStyle = gd1; cx.fillRect(0, 0, W, H);
+        for (i = 0; i < 30; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.04) + R() * H * 0.5; sparkle(cx, x, y, 3 + R() * 7, '#ffd76a', 0.25 + R() * 0.45); }
+        var db = artY + artS * 0.42;
+        diya(cx, W * 0.5, db, W * 0.34, '#c1440e');
+        diya(cx, W * 0.185, db + artS * 0.05, W * 0.22, '#a83208');
+        diya(cx, W * 0.815, db + artS * 0.05, W * 0.22, '#a83208');
+        diya(cx, W * 0.335, db - artS * 0.30, W * 0.15, '#8f2a06');
+        diya(cx, W * 0.665, db - artS * 0.30, W * 0.15, '#8f2a06');
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#ffd76a', textColor: '#ffe9c9', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+      }
+      else if (tpl === 'diwali-rangoli') {
+        cx.fillStyle = '#1d0b2e'; cx.fillRect(0, 0, W, H);
+        var rcx = W / 2, rcy = artY, rr = artS * 0.44, ri;
+        var ringCols = ['#ff8c42', '#ffd166', '#ff5d8f', '#4ecdc4'];
+        cx.save();
+        for (ri = 0; ri < 12; ri++) { var ra = ri / 12 * Math.PI * 2; cx.fillStyle = ringCols[ri % 4]; cx.beginPath(); cx.ellipse(rcx + Math.cos(ra) * rr * 0.82, rcy + Math.sin(ra) * rr * 0.82, rr * 0.16, rr * 0.075, ra, 0, 7); cx.fill(); }
+        cx.strokeStyle = '#ffd166'; cx.lineWidth = 3; cx.beginPath(); cx.arc(rcx, rcy, rr * 0.62, 0, 7); cx.stroke();
+        cx.lineWidth = 1.6; cx.beginPath(); cx.arc(rcx, rcy, rr * 0.52, 0, 7); cx.stroke();
+        for (ri = 0; ri < 16; ri++) { var ra2 = ri / 16 * Math.PI * 2; cx.fillStyle = '#ffd166'; cx.beginPath(); cx.arc(rcx + Math.cos(ra2) * rr * 0.40, rcy + Math.sin(ra2) * rr * 0.40, rr * 0.035, 0, 7); cx.fill(); }
+        cx.restore();
+        diya(cx, W * 0.5, rcy + rr * 0.10, W * 0.20, '#c1440e');
+        diya(cx, W * 0.13, artY + artS * 0.44, W * 0.16, '#a83208');
+        diya(cx, W * 0.87, artY + artS * 0.44, W * 0.16, '#a83208');
+        for (i = 0; i < 16; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.03) + R() * H * 0.45; sparkle(cx, x, y, 3 + R() * 6, '#ffd76a', 0.25 + R() * 0.4); }
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#ffd76a', textColor: '#f3e2ff', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
+      }
+      else if (tpl === 'gen-floral') {
+        cx.fillStyle = '#fdf8ef'; cx.fillRect(0, 0, W, H);
+        cx.strokeStyle = '#c9a227'; cx.lineWidth = 2.5; cx.strokeRect(W * 0.04, H * (tall ? 0.022 : 0.035), W * 0.92, H * (tall ? 0.956 : 0.93));
+        var fc = [[0.10, 0.10], [0.90, 0.10], [0.10, 0.90], [0.90, 0.90]];
+        var fTop = wall ? 0.30 : 0.10;
+        fc.forEach(function (p, ix) {
+          var fy2 = (ix < 2 ? fTop : 0.90) * (tall ? H : H);
+          flower(cx, W * p[0], fy2, W * 0.045, '#e8a2bf', '#c9a227');
+          flower(cx, W * (p[0] + (p[0] < 0.5 ? 0.085 : -0.085)), fy2 + (ix < 2 ? H * 0.035 : -H * 0.035), W * 0.030, '#a8d5a2', '#c9a227');
+        });
+        flower(cx, W / 2, artY - artS * 0.05, W * 0.075, '#e8a2bf', '#c9a227');
+        flower(cx, W * 0.36, artY + artS * 0.16, W * 0.045, '#f6c453', '#b01218');
+        flower(cx, W * 0.64, artY + artS * 0.16, W * 0.045, '#a8d5a2', '#1e7a46');
+        for (i = 0; i < 12; i++) { x = R() * W; y = H * 0.2 + R() * H * 0.4; sparkle(cx, x, y, 4 + R() * 6, '#c9a227', 0.3 + R() * 0.3); }
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.105, greetWeight: '700', greetFont: SERIF, greetColor: '#7b2d5b', textColor: '#6d5c4d', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: false });
+      }
+      else { /* gen-party and any fallback */
+        var gg2 = cx.createLinearGradient(0, 0, 0, H); gg2.addColorStop(0, '#3b0764'); gg2.addColorStop(1, '#7e22ce');
+        cx.fillStyle = gg2; cx.fillRect(0, 0, W, H);
+        confetti(cx, R, W, wall ? H * 0.28 : H * 0.03, H * 0.64, 60, ['#ffd166', '#ff5d8f', '#4ecdc4', '#ffffff', '#ff8c42']);
+        balloon(cx, W * 0.14, artY + artS * 0.05, W * 0.075, '#ff5d8f');
+        balloon(cx, W * 0.86, artY + artS * 0.05, W * 0.075, '#4ecdc4');
+        for (i = 0; i < 14; i++) { x = R() * W; y = (wall ? H * 0.28 : H * 0.03) + R() * H * 0.5; sparkle(cx, x, y, 4 + R() * 7, '#ffe9a8', 0.3 + R() * 0.4); }
+        drawTexts(cx, W, yG, yW, yF, { greetSize: W * 0.11, greetWeight: '800', greetFont: SANS, greetColor: '#ffffff', textColor: '#f3e8ff', wishSize: W * 0.042, fromSize: W * 0.040, textFont: SANS, shadow: true });
       }
       if (state.photoImg) drawPhoto(cx, W, H);
     }
@@ -4445,18 +4760,92 @@
       cx.lineTo(x, y + r); cx.quadraticCurveTo(x, y, x + r, y); cx.closePath();
     }
 
+    /* ---------- Prompt-led occasion detection ---------- */
+    function detectPoster(text) {
+      var raw = (text || '').trim();
+      var t = ' ' + raw.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ') + ' ';
+      function has() { for (var i = 0; i < arguments.length; i++) { if (t.indexOf(arguments[i]) >= 0) return true; } return false; }
+      /* clear occasion keywords only — never guess a religion */
+      if (has(' christmas ', ' xmas ', ' santa ', ' noel ', ' merry christmas ')) return { fam: 'christmas' };
+      if (has(' eid ', ' ramadan ', ' ramzan ', ' iftar ', ' bakrid ', ' milad ', ' eid mubarak ', ' eid al ')) return { fam: 'eid' };
+      if (has(' diwali ', ' deepavali ', ' deepawali ', ' festival of lights ')) return { fam: 'diwali' };
+      if (has(' new year ', ' newyear ', ' happy new year ')) return { fam: 'newyear' };
+      if (has(' birthday ', ' bday ', ' born day ', ' birthday wishes ')) return { fam: 'birthday' };
+      if (has(' anniversary ')) return { fam: 'generic', greet: 'Happy Anniversary' };
+      if (has(' wedding ', ' marriage ')) return { fam: 'generic', greet: 'Happy Wedding' };
+      if (has(' engagement ')) return { fam: 'generic', greet: 'Congratulations' };
+      if (has(' pongal ')) return { fam: 'generic', greet: 'Happy Pongal' };
+      if (has(' onam ')) return { fam: 'generic', greet: 'Happy Onam' };
+      if (has(' congratulations ', ' congrats ', ' well done ', ' good luck ', ' best wishes ', ' thank you ', ' welcome ', ' farewell ', ' get well ')) return { fam: 'generic', greet: 'Congratulations' };
+      return null;
+    }
+
     /* ---------- UI ---------- */
+    var promptIn = txt({ maxlength: '90', placeholder: 'Christmas wishes for my team · Birthday for my daughter · Eid Mubarak · Happy New Year…' });
+    promptIn.style.fontSize = '17px';
+    var promptBtn = btn('✨ Create my poster', function () { applyPrompt(true); });
+    promptBtn.type = 'button';
+    function applyPrompt(loud) {
+      var raw = promptIn.value.trim();
+      if (!raw) { if (loud) out.textContent = 'Type what your poster is for — for example "Birthday for my daughter" — then tap Create my poster.'; return; }
+      var d = detectPoster(raw);
+      if (d) {
+        state.fam = d.fam;
+        state.greet = d.greet || famObj().greet;
+        gIn.value = state.greet;
+        wIn.placeholder = famObj().wishPh;
+        state.tpl = famObj().tpls[0].id;
+        buildTplRow(); markFam(); markTpl(); render();
+        out.textContent = 'Showing ' + famObj().name + ' designs first, with the greeting set to "' + state.greet + '". Every word below is editable — make it yours.';
+      } else {
+        state.fam = 'generic';
+        state.greet = raw.length > 60 ? raw.slice(0, 60) : raw;
+        gIn.value = state.greet;
+        wIn.placeholder = famObj().wishPh;
+        state.tpl = famObj().tpls[0].id;
+        buildTplRow(); markFam(); markTpl(); render();
+        out.textContent = 'No set occasion matched, so here are celebration designs with your own words as the greeting. You can also pick any occasion below.';
+      }
+    }
+    promptIn.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); applyPrompt(true); } });
+    promptIn.addEventListener('input', function () {
+      var d = detectPoster(promptIn.value);
+      if (d && d.fam !== state.fam) applyPrompt(false);
+    });
+
+    var famRow = h('div', { 'class': 'row', style: 'flex-wrap:wrap;gap:8px' });
+    var famBtns = {};
+    FAMS.forEach(function (fm) {
+      var b = btn(fm.name, function () {
+        state.fam = fm.id; state.tpl = fm.tpls[0].id;
+        state.greet = fm.greet; gIn.value = fm.greet; wIn.placeholder = fm.wishPh;
+        buildTplRow(); markFam(); markTpl(); render();
+      });
+      b.type = 'button'; b.style.flex = '1 1 28%';
+      famBtns[fm.id] = b; famRow.appendChild(b);
+    });
+    function markFam() {
+      FAMS.forEach(function (fm) {
+        var b = famBtns[fm.id], on = state.fam === fm.id;
+        b.style.background = on ? 'linear-gradient(180deg,#f7e7bb,#cfa14f)' : '#1a2030';
+        b.style.color = on ? '#171106' : '#e8e4da';
+        b.style.border = on ? '' : '1px solid #3a4358';
+      });
+    }
     var tplRow = h('div', { 'class': 'row', style: 'flex-wrap:wrap;gap:8px' });
     var tplBtns = {};
-    TPLS.forEach(function (tp) {
-      var b = btn(tp.name, function () { state.tpl = tp.id; markTpl(); render(); });
-      b.type = 'button';
-      b.style.flex = '1 1 40%';
-      tplBtns[tp.id] = b; tplRow.appendChild(b);
-    });
+    function buildTplRow() {
+      tplRow.innerHTML = ''; tplBtns = {};
+      famObj().tpls.forEach(function (tp) {
+        var b = btn(tp.name, function () { state.tpl = tp.id; markTpl(); render(); });
+        b.type = 'button';
+        b.style.flex = '1 1 40%';
+        tplBtns[tp.id] = b; tplRow.appendChild(b);
+      });
+    }
     function markTpl() {
-      TPLS.forEach(function (tp) {
-        var b = tplBtns[tp.id];
+      famObj().tpls.forEach(function (tp) {
+        var b = tplBtns[tp.id]; if (!b) return;
         var on = state.tpl === tp.id;
         b.style.background = on ? 'linear-gradient(180deg,#f7e7bb,#cfa14f)' : '#1a2030';
         b.style.color = on ? '#171106' : '#e8e4da';
@@ -4502,15 +4891,20 @@
     });
     var pRow = h('div', { 'class': 'row', style: 'flex-wrap:wrap;gap:8px' });
     pRow.appendChild(pBtn); pRow.appendChild(pRm); pRow.appendChild(pIn);
-    box.appendChild(h('p', { style: 'margin:2px 0 8px;color:#9aa7ba;font-size:14.5px' }, 'Pick a design, add your photo if you like, type your words, and download a finished Christmas poster. Everything happens in your browser — your photo stays on your device and nothing is uploaded.'));
-    box.appendChild(h('h3', { style: 'margin:10px 0 6px' }, '1 · Choose a template'));
+    box.appendChild(h('p', { style: 'margin:2px 0 8px;color:#9aa7ba;font-size:14.5px' }, 'Tell us what your poster is for, pick a design, add your photo if you like, type your words, and download a finished poster. Everything happens in your browser — your photo stays on your device and nothing is uploaded.'));
+    box.appendChild(h('h3', { style: 'margin:10px 0 6px' }, 'What is your poster for?'));
+    var pr1 = h('div', { 'class': 'row' }); pr1.appendChild(field('Your occasion', promptIn)); box.appendChild(pr1);
+    var pr2 = h('div', { 'class': 'row' }); pr2.appendChild(promptBtn); box.appendChild(pr2);
+    box.appendChild(h('h3', { style: 'margin:14px 0 6px' }, '1 · Choose an occasion'));
+    box.appendChild(famRow);
+    box.appendChild(h('h3', { style: 'margin:14px 0 6px' }, '2 · Choose a design'));
     box.appendChild(tplRow);
-    box.appendChild(h('h3', { style: 'margin:14px 0 6px' }, '2 · Choose a size'));
+    box.appendChild(h('h3', { style: 'margin:14px 0 6px' }, '3 · Choose a size'));
     box.appendChild(sizeRow);
-    box.appendChild(h('h3', { style: 'margin:14px 0 6px' }, '3 · Add your photo (optional)'));
+    box.appendChild(h('h3', { style: 'margin:14px 0 6px' }, '4 · Add your photo (optional)'));
     box.appendChild(pRow);
     box.appendChild(h('p', { style: 'margin:2px 0 4px;color:#9aa7ba;font-size:14.5px' }, 'Your photo stays on your device — it is placed on the poster in your browser and never uploaded.'));
-    box.appendChild(h('h3', { style: 'margin:14px 0 6px' }, '4 · Your words'));
+    box.appendChild(h('h3', { style: 'margin:14px 0 6px' }, '5 · Your words'));
     var r1 = h('div', { 'class': 'row' }); r1.appendChild(field('Greeting', gIn)); box.appendChild(r1);
     var r2 = h('div', { 'class': 'row' }); r2.appendChild(field('Wishes / message (optional)', wIn)); box.appendChild(r2);
     var r3 = h('div', { 'class': 'row' }); r3.appendChild(field('From (optional)', fIn)); box.appendChild(r3);
@@ -4518,11 +4912,11 @@
     box.appendChild(btn('⬇ Download PNG', function () {
       render();
       var dim = SIZES[state.size];
-      download(cv.toDataURL('image/png'), 'christmas-poster-' + dim[0] + 'x' + dim[1] + '.png');
+      download(cv.toDataURL('image/png'), 'poster-' + state.tpl + '-' + dim[0] + 'x' + dim[1] + '.png');
       out.textContent = 'Poster saved: ' + dim[0] + ' × ' + dim[1] + ' px PNG. Share it anywhere — WhatsApp, Instagram or as your phone wallpaper.';
     }));
-    markTpl(); markSize(); render();
-    out.textContent = 'Your poster updates live as you type. Try the Wallpaper size for a phone background — the top stays clear for your clock.';
+    buildTplRow(); markFam(); markTpl(); markSize(); render();
+    out.textContent = 'Start with the prompt: tell us the occasion and the right designs and greeting appear. Your poster updates live as you type.';
   }
 
   function tPlaceholder(box) {
