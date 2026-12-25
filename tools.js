@@ -3177,6 +3177,7 @@
       if (!m) return;
       if (m.t === 'meta') {
         meta = m; received = 0; sinceAck = 0; finished = false;
+        if (helloIv) { clearInterval(helloIv); helloIv = null; }
         sink = null; sinkIsDisk = false; sinkReady = false; writeErr = null; writeChain = Promise.resolve();
         ui.fileInfo(m);
         var begin = function (w) {
@@ -3207,11 +3208,19 @@
       if (received >= meta.size) finish();
     };
     t.onClose = function () {
+      if (helloIv) { clearInterval(helloIv); helloIv = null; }
       if (!finished) {
         if (sink && sinkIsDisk) sink.abort();
         ui.error('The connection closed before the file arrived completely. Ask the sender to make a fresh link and try again.');
       }
     };
+    /* Say hello, and repeat until the sender answers with the file details:
+       in the backup code flow the sender only starts listening when they tap
+       "Send the file", which can be after this side first says hello. */
+    var helloIv = setInterval(function () {
+      if (meta || finished) { clearInterval(helloIv); helloIv = null; return; }
+      t.sendCtl({ t: 'hello' });
+    }, 3000);
     t.sendCtl({ t: 'hello' });
   }
   function ftProgressEls() {
