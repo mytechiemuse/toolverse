@@ -47,4 +47,53 @@ window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();dp=
 window.addEventListener('appinstalled',function(){bar.style.display='none';pill.style.display='none'});
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(function(){})}
 })();
+</script><script>
+/* ext-newtab (2026-12-25, owner rule): any link that leaves this site opens in a
+   new tab (target=_blank, rel="noopener noreferrer"); on-site links stay same-tab.
+   "This site" = same origin AND same top-level path segment (/gearqo/ or
+   /toolverse/), so our other sites (hub, Gold, Scanqo, Worldqo) count as external.
+   Download/blob anchors and non-http(s) links are never touched. */
+(function () {
+  function seg(p) { var s = String(p || '').split('/'); for (var i = 0; i < s.length; i++) { if (s[i]) return s[i]; } return ''; }
+  function upgrade(a) {
+    if (!a || a.tagName !== 'A' || a.hasAttribute('download')) return;
+    var href = a.getAttribute('href');
+    if (!href) return;
+    var u;
+    try { u = new URL(href, window.location.href); } catch (e) { return; }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
+    var external = u.origin !== window.location.origin || seg(u.pathname) !== seg(window.location.pathname);
+    if (!external) return;
+    if (a.target !== '_blank') a.target = '_blank';
+    var parts = (a.getAttribute('rel') || '').split(/\s+/), out = [], i;
+    for (i = 0; i < parts.length; i++) { if (parts[i] && out.indexOf(parts[i]) === -1) out.push(parts[i]); }
+    if (out.indexOf('noopener') === -1) out.push('noopener');
+    if (out.indexOf('noreferrer') === -1) out.push('noreferrer');
+    a.setAttribute('rel', out.join(' '));
+  }
+  function scan(root) {
+    if (!root || !root.querySelectorAll) return;
+    var list = root.querySelectorAll('a[href]');
+    for (var i = 0; i < list.length; i++) upgrade(list[i]);
+  }
+  function start() {
+    scan(document);
+    if (!window.MutationObserver || !document.documentElement) return;
+    var mo = new MutationObserver(function (muts) {
+      for (var i = 0; i < muts.length; i++) {
+        var m = muts[i], j, n;
+        if (m.type === 'attributes') { upgrade(m.target); continue; }
+        for (j = 0; j < m.addedNodes.length; j++) {
+          n = m.addedNodes[j];
+          if (n.nodeType !== 1) continue;
+          if (n.tagName === 'A') upgrade(n);
+          scan(n);
+        }
+      }
+    });
+    mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();
 </script></body></html>
