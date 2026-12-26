@@ -7112,3 +7112,6 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
 })();
+
+/* pwa-track: GA4 PWA install/launch events */
+(function(){function t(n){if(window.gtag){try{gtag('event',n);}catch(e){}}}window.addEventListener('appinstalled',function(){t('pwa_install');});try{var s=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;if(s&&!sessionStorage.getItem('pwa_launch')){sessionStorage.setItem('pwa_launch','1');t('pwa_launch');}}catch(e){}})();
