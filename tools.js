@@ -6843,7 +6843,7 @@
      every check locally on the returned HTML. Nothing is stored. */
   function tSeoChecker(box) {
     var out = res(box);
-    var WORKER = 'https://gearqo-seo.zorvantiqzorvantiq.workers.dev/';
+    var WORKER = 'https://gearqo-seo.webtechqo.workers.dev/';
     var input = txt({ placeholder: 'example.com or https://your-website.com/', 'aria-label': 'Website address to check', autocomplete: 'off', spellcheck: 'false', inputmode: 'url' });
     var goBtn = btn('Check SEO', run);
     box.appendChild(field('Website address', input));
@@ -7032,7 +7032,7 @@
      a login wall there is nothing honest to score, and the tool says so. */
   function tSocialSeoChecker(box) {
     var out = res(box);
-    var WORKER = 'https://gearqo-seo.zorvantiqzorvantiq.workers.dev/';
+    var WORKER = 'https://gearqo-seo.webtechqo.workers.dev/';
     var PLATFORMS = [
       { id: 'youtube', label: 'YouTube', ph: 'https://www.youtube.com/watch?v=… or a Shorts link' },
       { id: 'instagram', label: 'Instagram', ph: 'https://www.instagram.com/reel/…' },
