@@ -7023,6 +7023,256 @@
     }
   }
 
+
+  /* Social SEO Checker (2026-12-26): paste a YouTube, Instagram or Facebook
+     link; the gearqo-seo Worker's /social endpoint fetches the public page
+     (browsers cannot fetch other sites directly) and every check runs
+     locally on what actually came back. Nothing is stored. Instagram and
+     Facebook expose only Open Graph data publicly — when they answer with
+     a login wall there is nothing honest to score, and the tool says so. */
+  function tSocialSeoChecker(box) {
+    var out = res(box);
+    var WORKER = 'https://gearqo-seo.zorvantiqzorvantiq.workers.dev/';
+    var PLATFORMS = [
+      { id: 'youtube', label: 'YouTube', ph: 'https://www.youtube.com/watch?v=… or a Shorts link' },
+      { id: 'instagram', label: 'Instagram', ph: 'https://www.instagram.com/reel/…' },
+      { id: 'facebook', label: 'Facebook', ph: 'https://www.facebook.com/…' }
+    ];
+    var current = 'youtube';
+    var tabRow = h('div', { 'class': 'social-tabs', role: 'tablist', 'aria-label': 'Choose a platform' });
+    tabRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px';
+    var tabBtns = {};
+    PLATFORMS.forEach(function (pl) {
+      var b = btn(pl.label, function () { setPlatform(pl.id, true); });
+      b.setAttribute('role', 'tab');
+      tabBtns[pl.id] = b;
+      tabRow.appendChild(b);
+    });
+    box.appendChild(tabRow);
+    var input = txt({ placeholder: PLATFORMS[0].ph, 'aria-label': 'Video or post link to check', autocomplete: 'off', spellcheck: 'false', inputmode: 'url' });
+    var goBtn = btn('Check SEO', run);
+    box.appendChild(field('Video or post link', input));
+    box.appendChild(goBtn);
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+    function setPlatform(id, focusInput) {
+      current = id;
+      PLATFORMS.forEach(function (pl) {
+        var b = tabBtns[pl.id], on = pl.id === id;
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+        b.style.cssText = on ? 'background:linear-gradient(180deg,#f7e7bb,#cfa14f);color:#171106;border-color:#cfa14f;font-weight:700' : '';
+        if (on) input.placeholder = pl.ph;
+      });
+      if (focusInput) input.focus();
+    }
+    setPlatform('youtube', false);
+    lines(out, ['Choose a platform, paste a link above and tap "Check SEO". You will get a score out of 100 and a plain-English list of what to fix first. Checks use only public data from the link — no login needed.']);
+
+    function say(msg) { out.innerHTML = ''; out.appendChild(h('p', null, msg)); }
+    function detect(u) {
+      var host = (u.hostname || '').toLowerCase();
+      if (host === 'youtu.be' || host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com') return 'youtube';
+      if (host === 'instagram.com' || host === 'www.instagram.com') return 'instagram';
+      if (host === 'facebook.com' || host === 'www.facebook.com' || host === 'fb.watch' || host === 'fb.com') return 'facebook';
+      return '';
+    }
+    function run() {
+      var raw = (input.value || '').trim();
+      if (!raw) { say('Please paste a YouTube, Instagram or Facebook link first.'); return; }
+      var addr = raw;
+      if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(addr)) addr = 'https://' + addr.replace(/^\/+/, '');
+      var u;
+      try { u = new URL(addr); } catch (e) { say('That does not look like a link. Try something like https://www.youtube.com/watch?v=…'); return; }
+      var platform = detect(u);
+      if (!platform) { say('That link is not from YouTube, Instagram or Facebook. This checker only scores those three — for a normal website, use the SEO Checker tool instead.'); return; }
+      var note = '';
+      if (platform !== current) { setPlatform(platform, false); var PLABEL = { youtube: 'YouTube', instagram: 'Instagram', facebook: 'Facebook' }; note = 'That is a ' + PLABEL[platform] + ' link, so we ran the ' + PLABEL[platform] + ' checks for you.'; }
+      goBtn.disabled = true; goBtn.textContent = 'Checking…';
+      say('Reading ' + u.href + ' — one moment…');
+      fetch(WORKER + 'social?url=' + encodeURIComponent(u.href)).then(function (r) { return r.json(); }).then(function (page) {
+        if (!page || !page.ok) { say('Sorry — ' + ((page && page.error) || 'that link could not be fetched.')); return; }
+        if (platform === 'youtube') reportYouTube(page, u, note);
+        else reportSocial(page, platform, note);
+      }).catch(function () {
+        say('Sorry — the check could not be completed. Please try again in a moment.');
+      }).then(function () {
+        goBtn.disabled = false; goBtn.textContent = 'Check SEO';
+      });
+    }
+
+    function renderScore(page, platformLabel, items, note) {
+      var total = 0, maxTotal = 0;
+      items.forEach(function (it) { total += it.pts; maxTotal += it.max; });
+      var score = maxTotal ? Math.round(100 * total / maxTotal) : 0;
+      out.innerHTML = '';
+      out.appendChild(h('p', null, platformLabel + ' SEO score for ' + page.finalUrl));
+      if (note) out.appendChild(h('p', null, note));
+      var C = 2 * Math.PI * 52;
+      var col = score >= 80 ? '#8bc34a' : (score >= 50 ? '#e9c883' : '#e57373');
+      var ring = h('div');
+      ring.style.cssText = 'display:flex;justify-content:center;margin:10px 0 4px';
+      ring.innerHTML = '<svg width="140" height="140" viewBox="0 0 140 140" role="img" aria-label="Score ' + score + ' out of 100">'
+        + '<circle cx="70" cy="70" r="52" fill="none" stroke="#2a3040" stroke-width="11"/>'
+        + '<circle cx="70" cy="70" r="52" fill="none" stroke="' + col + '" stroke-width="11" stroke-linecap="round" stroke-dasharray="' + (score / 100 * C).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 70 70)"/>'
+        + '<text x="70" y="70" text-anchor="middle" dominant-baseline="central" font-size="34" font-weight="800" fill="#fff">' + score + '</text>'
+        + '<text x="70" y="94" text-anchor="middle" font-size="12" fill="#9aa7ba">out of 100</text></svg>';
+      out.appendChild(ring);
+      out.appendChild(h('p', null, 'How the score works: the checks that matter most for search and sharing carry the most points. Fix the red items first.'));
+      var groups = [['bad', '🔴 Fix first'], ['warn', '🟡 Warnings'], ['good', '🟢 Good']];
+      groups.forEach(function (g) {
+        var list = items.filter(function (it) { return it.group === g[0]; });
+        if (!list.length) return;
+        out.appendChild(h('h3', null, g[1]));
+        list.forEach(function (it) {
+          var p = h('p', null);
+          p.appendChild(h('b', null, it.name + ' — '));
+          p.appendChild(document.createTextNode(it.note));
+          out.appendChild(p);
+        });
+      });
+      out.appendChild(h('p', null, 'Checked just now, live, from public data only. Nothing about this check is stored.'));
+    }
+
+    function extractPlayer(html) {
+      var key = 'ytInitialPlayerResponse';
+      var i = html.indexOf(key);
+      if (i < 0) return null;
+      i = html.indexOf('{', i);
+      if (i < 0) return null;
+      var depth = 0, inStr = false, esc = false;
+      for (var j = i; j < html.length; j++) {
+        var c = html.charAt(j);
+        if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; }
+        else if (c === '"') inStr = true;
+        else if (c === '{') depth++;
+        else if (c === '}') { depth--; if (depth === 0) { try { return JSON.parse(html.slice(i, j + 1)); } catch (e) { return null; } } }
+      }
+      return null;
+    }
+    function metaOf(doc, sel) { var el = doc.querySelector(sel); return el ? (el.getAttribute('content') || '').trim() : ''; }
+    function hashtagsIn(text) {
+      var m = String(text || '').match(/#[\p{L}\p{N}_]+/gu);
+      return m || [];
+    }
+
+    function reportYouTube(page, u, note) {
+      if (page.status !== 200) { say('YouTube answered with an error (HTTP ' + page.status + '). Check the link and try again.'); return; }
+      var html = page.body || '';
+      var pr = extractPlayer(html);
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var vd = (pr && pr.videoDetails) || {};
+      var mf = (pr && pr.microformat && pr.microformat.playerMicroformatRenderer) || {};
+      var title = (vd.title || metaOf(doc, 'meta[property="og:title"]') || '').trim();
+      var desc = (vd.shortDescription || '').trim();
+      if (!title && !desc && !pr) { say('YouTube did not give us this video\u2019s details this time — it sometimes hides them from automated readers. Please try again in a moment.'); return; }
+      var keywords = vd.keywords || [];
+      var items = [];
+      function add(group, pts, max, name, note2) { items.push({ group: group, pts: pts, max: max, name: name, note: note2 }); }
+
+      /* Title — 20 */
+      if (!title) add('bad', 0, 20, 'Video title', 'No title could be read. The title is the biggest factor in whether people find and click a video — every video needs a clear one.');
+      else if (title.length >= 30 && title.length <= 60) add('good', 20, 20, 'Video title', '"' + title + '" — a good length (' + title.length + ' characters).');
+      else if (title.length < 30) add('warn', 12, 20, 'Video title', 'Title found ("' + title + '") but it is short (' + title.length + ' characters). Aim for about 30–60 characters with the words people actually search for.');
+      else if (title.length <= 80) add('warn', 12, 20, 'Video title', 'Title found but it is long (' + title.length + ' characters). YouTube and Google cut titles off — aim for about 30–60 characters.');
+      else add('warn', 8, 20, 'Video title', 'Title is very long (' + title.length + ' characters). Most of it will be cut off in search results — shorten it to about 30–60 characters.');
+
+      /* Description — 20 */
+      if (!desc) add('bad', 0, 20, 'Description', 'No description could be read. The first lines of the description help YouTube and Google understand the video — write at least a few sentences.');
+      else if (desc.length >= 200) add('good', 20, 20, 'Description', 'A full description (' + desc.length + ' characters). YouTube and Google can understand what the video is about.');
+      else if (desc.length >= 100) add('warn', 12, 20, 'Description', 'Description found but it is short (' + desc.length + ' characters). 200+ characters with your key words and links works better.');
+      else add('warn', 6, 20, 'Description', 'Description is very short (' + desc.length + ' characters). Add a few sentences about the video — aim for 200+ characters.');
+
+      /* Tags — 20 */
+      var tagChars = keywords.join(',').length;
+      if (!keywords.length) add('bad', 0, 20, 'Tags', 'No tags found. Tags help YouTube understand the topic — add 5–15 tags people would search for.');
+      else if (keywords.length >= 5 && keywords.length <= 15 && tagChars <= 500) add('good', 20, 20, 'Tags', keywords.length + ' tags (' + tagChars + ' characters) — a healthy set.');
+      else if (keywords.length < 5) add('warn', 10, 20, 'Tags', 'Only ' + keywords.length + ' tag(s) found. Add a few more — 5–15 focused tags is the sweet spot.');
+      else if (tagChars > 500) add('warn', 10, 20, 'Tags', keywords.length + ' tags using ' + tagChars + ' characters — YouTube\u2019s tag limit is 500 characters, so some may be ignored. Trim the weakest ones.');
+      else add('warn', 14, 20, 'Tags', keywords.length + ' tags found — that is a lot. 5–15 focused tags usually beat a long list.');
+
+      /* Links in description — 10 */
+      var linkCount = (desc.match(/https?:\/\//g) || []).length;
+      if (linkCount > 0) add('good', 10, 10, 'Links in description', linkCount + ' link(s) in the description — good for sending viewers to your site, channel or socials.');
+      else add('warn', 4, 10, 'Links in description', 'No links in the description. Adding a useful link (your website, channel or another video) gives viewers somewhere to go next.');
+
+      /* Hashtags — 10 */
+      var tags3 = hashtagsIn(title).concat(hashtagsIn(desc));
+      if (tags3.length >= 1 && tags3.length <= 3) add('good', 10, 10, 'Hashtags', tags3.length + ' hashtag(s) (' + tags3.slice(0, 3).join(' ') + ') — the right amount; YouTube shows up to 3 above the title.');
+      else if (tags3.length === 0) add('warn', 4, 10, 'Hashtags', 'No hashtags in the title or description. Adding 1–3 (like #shorts or your topic) helps YouTube group the video with similar ones.');
+      else add('warn', 6, 10, 'Hashtags', tags3.length + ' hashtags found. YouTube only shows the first 3 and may ignore hashtags entirely if there are too many — keep it to 1–3.');
+
+      /* Captions — 10 */
+      var tracks = pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.captionTracks;
+      if (tracks && tracks.length) add('good', 10, 10, 'Captions / subtitles', 'Captions are available (' + tracks.length + ' track(s)). Captions help viewers who watch on mute and help YouTube understand the words in the video.');
+      else add('warn', 4, 10, 'Captions / subtitles', 'No captions found on this video. Add captions/subtitles — many people watch on mute, and captions help YouTube understand your content.');
+
+      /* Channel — 5 */
+      var author = (vd.author || mf.ownerChannelName || '').trim();
+      if (author) add('good', 5, 5, 'Channel name', 'Posted by "' + author + '". A clear channel name builds trust and helps viewers remember you.');
+      else add('warn', 0, 5, 'Channel name', 'The channel name could not be read from the public page.');
+
+      /* Upload date — 5 */
+      var upDate = mf.uploadDate || mf.publishDate || '';
+      if (upDate) add('good', 5, 5, 'Upload date', 'Public upload date found (' + String(upDate).slice(0, 10) + ').');
+      else add('warn', 0, 5, 'Upload date', 'The upload date could not be read from the public page.');
+
+      /* Info items (not scored) */
+      var isShort = (u.pathname || '').indexOf('/shorts/') !== -1;
+      add('good', 0, 0, 'Video format', isShort ? 'This is a Short (vertical, under 3 minutes). Shorts are discovered mainly through the Shorts feed — a strong first 2 seconds and a loop-friendly ending matter most.' : 'This is a regular (long-form) video. Long-form is discovered through search and suggested videos — title, thumbnail and watch time matter most.');
+      if (vd.viewCount) add('good', 0, 0, 'View count', 'This video shows ' + Number(vd.viewCount).toLocaleString('en-US') + ' public views. Views are a result, not a setting — the fixes above are what you control.');
+
+      renderScore(page, 'YouTube', items, note);
+    }
+
+    function reportSocial(page, platform, note) {
+      var label = platform === 'instagram' ? 'Instagram' : 'Facebook';
+      var doc = new DOMParser().parseFromString(page.body || '', 'text/html');
+      var ogT = metaOf(doc, 'meta[property="og:title"]');
+      var ogD = metaOf(doc, 'meta[property="og:description"]');
+      var ogI = metaOf(doc, 'meta[property="og:image"]');
+      var loginWall = /\/login|\/accounts\/login/.test(page.finalUrl || '');
+      var generic = platform === 'instagram' && (ogT === 'Instagram' || ogT === 'Instagram • Photos and videos');
+      if (page.status !== 200 || loginWall || !ogT || generic) {
+        out.innerHTML = '';
+        out.appendChild(h('p', null, label + ' is hiding this post\u2019s public data right now.'));
+        out.appendChild(h('p', null, label + ' answered our reader with a login page instead of the post, so there is nothing honest to score — and we will not invent a score. This happens with many ' + label + ' links, especially from phones. The post itself may be fine; ' + label + ' simply does not show its details to anyone who is not logged in.'));
+        out.appendChild(h('p', null, 'What you can do: check the caption and hashtags inside the ' + label + ' app itself, or try this checker with a YouTube link, where the public data is open.'));
+        return;
+      }
+      var items = [];
+      function add(group, pts, max, name, note2) { items.push({ group: group, pts: pts, max: max, name: name, note: note2 }); }
+      add('good', 0, 0, 'Public data', label + ' shared this post\u2019s public title, text and image, so the checks below are based on real data. Note: ' + label + ' only exposes this summary publicly — private analytics like reach cannot be checked by any tool.');
+      if (platform === 'instagram') {
+        /* og:title — 25 */
+        add('good', 25, 25, 'Post title (from public data)', '"' + ogT.slice(0, 90) + '" — ' + label + ' shows this when the post is shared or found in Google.');
+        /* og:description / caption — 35 */
+        if (!ogD) add('bad', 0, 35, 'Caption', 'No caption text is shared publicly. A caption with your key words in the first two lines helps the post appear in search.');
+        else if (ogD.length >= 100) add('good', 35, 35, 'Caption', 'Caption text is shared publicly (' + ogD.length + ' characters). Google and link previews can read what the post is about.');
+        else if (ogD.length >= 40) add('warn', 20, 35, 'Caption', 'Caption is short (' + ogD.length + ' characters in the public summary). Longer captions with your key words in the first two lines are easier to find in search.');
+        else add('warn', 10, 35, 'Caption', 'Caption is very short (' + ogD.length + ' characters in the public summary). Add a few lines about the post, with the words people search for.');
+        /* og:image — 20 */
+        if (ogI) add('good', 20, 20, 'Share image', 'A share image is set, so this post shows a proper picture when its link is shared on WhatsApp or other apps.');
+        else add('warn', 6, 20, 'Share image', 'No share image is exposed publicly, so links to this post may preview without a picture.');
+        /* Hashtags — 20 */
+        var ht = hashtagsIn(ogD);
+        if (ht.length >= 1 && ht.length <= 30) add('good', 20, 20, 'Hashtags', ht.length + ' hashtag(s) in the caption — a healthy amount for discovery.');
+        else if (ht.length === 0) add('warn', 8, 20, 'Hashtags', 'No hashtags found in the public caption text. Adding a few relevant hashtags helps new people discover the post.');
+        else add('warn', 12, 20, 'Hashtags', ht.length + ' hashtags found — that is a lot. A focused set of relevant hashtags usually works better than a wall of them.');
+      } else {
+        /* og:title — 30 */
+        add('good', 30, 30, 'Page / post title (from public data)', '"' + ogT.slice(0, 90) + '" — this is what people see when the link is shared or found in Google.');
+        /* og:description — 40 */
+        if (!ogD) add('bad', 0, 40, 'Description', 'No description is shared publicly. Without one, shared links and Google results show nothing that makes people click.');
+        else if (ogD.length >= 70) add('good', 40, 40, 'Description', 'Description is shared publicly (' + ogD.length + ' characters) — shared links and Google results have something inviting to show.');
+        else if (ogD.length >= 30) add('warn', 22, 40, 'Description', 'Description is short (' + ogD.length + ' characters). Aim for a full inviting sentence or two — about 70+ characters.');
+        else add('warn', 10, 40, 'Description', 'Description is very short (' + ogD.length + ' characters). Add a full sentence about the page or post.');
+        /* og:image — 30 */
+        if (ogI) add('good', 30, 30, 'Share image', 'A share image is set, so this link shows a proper picture when shared on WhatsApp, Messenger or other apps.');
+        else add('warn', 8, 30, 'Share image', 'No share image is exposed publicly, so shared links may preview without a picture.');
+      }
+      renderScore(page, label, items, note);
+    }
+  }
+
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
     'text-reverser': tReverse, 'remove-duplicate-lines': tDedupe, 'lorem-ipsum-generator': tLorem,
@@ -7042,7 +7292,7 @@
     'color-palette-generator': tPalette, 'gradient-generator': tGradient, 'contrast-checker': tContrast, 'aspect-ratio-calculator': tAspect, 'image-color-picker': tImgColorPicker, 'lorem-ipsum-generator': tLorem, 'px-to-rem-converter': tPxRem, 'box-shadow-generator': tShadow, 'file-transfer': tFileTransfer, 'photo-palette': tPhotoPalette, 'svg-optimizer': tSvgOptimizer, 'favicon-generator': tFavicon, 'pattern-generator': tPattern, 'type-scale-calculator': tTypeScale, 'tints-and-shades': tTintsShades, 'border-radius-generator': tRadius, 'svg-to-png': tSvgToPng, 'cmyk-converter': tCmyk, 'paper-sizes': tPaper, 'placeholder-image': tPlaceholder, 'image-to-base64': tImgBase64, 'duotone-maker': tDuotone, 'color-harmonies': tHarmonies, 'christmas-poster': tChristmasPoster,
     'uuid-generator': tUuid, 'timestamp-converter': tTimestamp, 'resume-builder': tResume, 'cover-letter-generator': tCoverLetter, 'salary-converter': tSalary, 'date-calculator': tDateCalc,
     'attendance-register': tAttendanceRegister, 'payslip-generator': tPayslip, 'offer-letter-generator': tOfferLetter, 'working-days-calculator': tWorkingDays, 'notice-period-calculator': tNoticePeriod, 'leave-balance-calculator': tLeaveBalance, 'leave-days-planner': tLeavePlanner, 'overtime-calculator': tOvertime, 'shift-hours-calculator': tShiftHours, 'salary-breakdown': tSalaryBreakdown,
-    'gpa-calculator': tGpa, 'study-timer': tStudyTimer, 'quadratic-solver': tQuadratic, 'roman-numeral-converter': tRoman, 'gst-vat-calculator': tGst, 'profit-margin-calculator': tMargin, 'break-even-calculator': tBreakeven, 'invoice-generator': tInvoice, 'quotation-maker': tQuotation, 'receipt-maker': tReceipt, 'business-loan-calculator': tBizLoan, 'uae-gratuity-calculator': tGratuity, 'late-payment-calculator': tLatePay, 'expense-tracker': tExpenses, 'discount-tax-calculator': tDiscountTax, 'roi-calculator': tRoi, 'day-rate-calculator': tDayRate, 'seo-checker': tSeoChecker, 'golden-hour-calculator': tGoldenHour, 'depth-of-field-calculator': tDof, 'print-size-calculator': tPrintSize, 'rule-500-calculator': t500Rule,
+    'gpa-calculator': tGpa, 'study-timer': tStudyTimer, 'quadratic-solver': tQuadratic, 'roman-numeral-converter': tRoman, 'gst-vat-calculator': tGst, 'profit-margin-calculator': tMargin, 'break-even-calculator': tBreakeven, 'invoice-generator': tInvoice, 'quotation-maker': tQuotation, 'receipt-maker': tReceipt, 'business-loan-calculator': tBizLoan, 'uae-gratuity-calculator': tGratuity, 'late-payment-calculator': tLatePay, 'expense-tracker': tExpenses, 'discount-tax-calculator': tDiscountTax, 'roi-calculator': tRoi, 'day-rate-calculator': tDayRate, 'seo-checker': tSeoChecker, 'social-seo-checker': tSocialSeoChecker, 'golden-hour-calculator': tGoldenHour, 'depth-of-field-calculator': tDof, 'print-size-calculator': tPrintSize, 'rule-500-calculator': t500Rule,
     'youtube-money-calculator': tYtMoney, 'hashtag-generator': tHashtags, 'video-file-size-calculator': tVideoSize, 'upload-time-calculator': tUploadTime, 'slow-motion-calculator': tSlowMo, 'film-storage-calculator': tFilmStorage, 'call-sheet-generator': tCallSheet, 'shot-list-generator': tShotList,
     'document-scanner': tScanner, 'notes': tNotes, 'code-snippets': tSnippets, 'document-redaction': tRedact,
     'vocal-remover': tVocalRemover, 'audio-trimmer': tAudioTrimmer, 'audio-speed-changer': tSpeedChanger, 'audio-enhancer': tAudioEnhancer, 'mp3-noise-cleaner': tMp3NoiseCleaner, 'metronome': tMetronome,
