@@ -6838,6 +6838,191 @@
     box.appendChild(row);
   }
 
+  /* SEO Checker (2026-12-26): reads a public page through the gearqo-seo
+     helper Worker (browsers cannot fetch other sites directly), then runs
+     every check locally on the returned HTML. Nothing is stored. */
+  function tSeoChecker(box) {
+    var out = res(box);
+    var WORKER = 'https://gearqo-seo.zorvantiqzorvantiq.workers.dev/';
+    var input = txt({ placeholder: 'example.com or https://your-website.com/', 'aria-label': 'Website address to check', autocomplete: 'off', spellcheck: 'false', inputmode: 'url' });
+    var goBtn = btn('Check SEO', run);
+    box.appendChild(field('Website address', input));
+    box.appendChild(goBtn);
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+    lines(out, ['Enter any website address above and tap "Check SEO". You will get a score out of 100 and a plain-English list of what to fix first.']);
+
+    function workerFetch(target, max) {
+      var q = WORKER + '?url=' + encodeURIComponent(target) + (max ? '&max=' + max : '');
+      return fetch(q).then(function (r) { return r.json(); });
+    }
+    function say(msg) { out.innerHTML = ''; out.appendChild(h('p', null, msg)); }
+
+    function run() {
+      var raw = (input.value || '').trim();
+      if (!raw) { say('Please type a website address first.'); return; }
+      var addr = raw;
+      if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(addr)) addr = 'https://' + addr.replace(/^\/+/, '');
+      var u;
+      try { u = new URL(addr); } catch (e) { say('That does not look like a web address. Try something like example.com or https://example.com/'); return; }
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') { say('Only http:// and https:// pages can be checked.'); return; }
+      goBtn.disabled = true; goBtn.textContent = 'Checking…';
+      say('Reading ' + u.href + ' — one moment…');
+      workerFetch(u.href).then(function (page) {
+        if (!page || !page.ok) {
+          say('Sorry — ' + ((page && page.error) || 'that page could not be fetched.'));
+          return null;
+        }
+        if (page.status !== 200) {
+          say('That address answered with an error (HTTP ' + page.status + '). Check the address and try again.');
+          return null;
+        }
+        if ((page.contentType || '').indexOf('html') === -1) {
+          say('That address did not return a web page — it returned "' + (page.contentType || 'unknown type') + '".');
+          return null;
+        }
+        var origin;
+        try { origin = new URL(page.finalUrl).origin; } catch (e) { origin = u.origin; }
+        return Promise.all([
+          workerFetch(origin + '/robots.txt', 30000).catch(function () { return null; }),
+          workerFetch(origin + '/sitemap.xml', 30000).catch(function () { return null; })
+        ]).then(function (extra) {
+          report(page, extra[0], extra[1]);
+        });
+      }).catch(function () {
+        say('Sorry — the check could not be completed. Please try again in a moment.');
+      }).then(function () {
+        goBtn.disabled = false; goBtn.textContent = 'Check SEO';
+      });
+    }
+
+    function report(page, robotsRes, sitemapRes) {
+      var doc = new DOMParser().parseFromString(page.body || '', 'text/html');
+      function meta(sel) { var el = doc.querySelector(sel); return el ? (el.getAttribute('content') || '').trim() : ''; }
+      function metaAny(names, attr) {
+        for (var i = 0; i < names.length; i++) {
+          var el = doc.querySelector('meta[' + attr + '="' + names[i] + '"]');
+          if (el && (el.getAttribute('content') || '').trim()) return (el.getAttribute('content') || '').trim();
+        }
+        return '';
+      }
+      var items = [];
+      function add(group, pts, max, name, note) { items.push({ group: group, pts: pts, max: max, name: name, note: note }); }
+
+      /* Title — 12 */
+      var title = (doc.title || '').trim();
+      if (!title) add('bad', 0, 12, 'Page title', 'No title found. The title is the big blue link people see in Google results — every page needs one.');
+      else if (title.length < 30) add('warn', 6, 12, 'Page title', 'Title found ("' + title + '") but it is short (' + title.length + ' characters). Aim for about 30–60 characters so it describes the page fully.');
+      else if (title.length > 60) add('warn', 6, 12, 'Page title', 'Title found but it is long (' + title.length + ' characters). Google usually cuts titles after about 60 characters — shorten it a little.');
+      else add('good', 12, 12, 'Page title', '"' + title + '" — a good length (' + title.length + ' characters).');
+
+      /* Meta description — 12 */
+      var desc = meta('meta[name="description"]');
+      if (!desc) add('bad', 0, 12, 'Meta description', 'No meta description found. This is the short text under your link in Google results — without it, Google guesses.');
+      else if (desc.length < 70) add('warn', 6, 12, 'Meta description', 'Description found but it is short (' + desc.length + ' characters). Aim for about 70–160 characters that make people want to click.');
+      else if (desc.length > 160) add('warn', 6, 12, 'Meta description', 'Description found but it is long (' + desc.length + ' characters). Google usually shows about 160 — the end may be cut off.');
+      else add('good', 12, 12, 'Meta description', 'Present and a good length (' + desc.length + ' characters).');
+
+      /* One H1 — 10 */
+      var h1s = doc.querySelectorAll('h1');
+      if (h1s.length === 0) add('bad', 0, 10, 'Main heading (H1)', 'No H1 heading found. A page should have one clear main heading that says what the page is about.');
+      else if (h1s.length > 1) add('warn', 5, 10, 'Main heading (H1)', h1s.length + ' H1 headings found. One clear main heading is best — keep one H1 and use H2/H3 for the rest.');
+      else add('good', 10, 10, 'Main heading (H1)', 'Exactly one H1: "' + (h1s[0].textContent || '').trim().slice(0, 80) + '".');
+
+      /* Image alt text — 10 */
+      var imgs = doc.querySelectorAll('img');
+      var noAlt = 0;
+      imgs.forEach(function (im) { if (!im.hasAttribute('alt')) noAlt++; });
+      if (imgs.length === 0) add('good', 10, 10, 'Image alt text', 'No images on this page, so nothing to check here.');
+      else if (noAlt === 0) add('good', 10, 10, 'Image alt text', 'All ' + imgs.length + ' images have alt text. Search engines and screen readers can understand them.');
+      else if (noAlt * 2 <= imgs.length) add('warn', 5, 10, 'Image alt text', noAlt + ' of ' + imgs.length + ' images have no alt text. Add a short description to each so Google and screen readers know what the picture shows.');
+      else add('bad', 0, 10, 'Image alt text', noAlt + ' of ' + imgs.length + ' images have no alt text — most pictures on the page are invisible to Google. Add a short description to each.');
+
+      /* Canonical — 8 */
+      var canon = doc.querySelector('link[rel="canonical"]');
+      if (canon && canon.getAttribute('href')) add('good', 8, 8, 'Canonical link', 'Present. It tells Google which address is the main one for this page.');
+      else add('warn', 4, 8, 'Canonical link', 'No canonical link found. Adding one tells Google the main address of this page and prevents duplicate-page confusion.');
+
+      /* Open Graph — 10 */
+      var ogT = metaAny(['og:title'], 'property'), ogD = metaAny(['og:description'], 'property'), ogI = metaAny(['og:image'], 'property');
+      var ogCount = (ogT ? 1 : 0) + (ogD ? 1 : 0) + (ogI ? 1 : 0);
+      if (ogCount === 3 && /\.svg($|\?)/i.test(ogI)) add('warn', 5, 10, 'Social sharing (Open Graph)', 'Sharing tags are present, but the share image is an SVG file. Many apps will not preview an SVG — use a PNG image, about 1200×630 pixels.');
+      else if (ogCount === 3) add('good', 10, 10, 'Social sharing (Open Graph)', 'Title, description and image tags are all present, so links shared on WhatsApp, Facebook and X look proper.');
+      else if (ogCount === 0) add('bad', 0, 10, 'Social sharing (Open Graph)', 'No Open Graph tags found. Without them, links shared on WhatsApp, Facebook and X show no proper title, text or picture.');
+      else add('warn', 5, 10, 'Social sharing (Open Graph)', 'Some sharing tags are missing (title: ' + (ogT ? 'yes' : 'no') + ', description: ' + (ogD ? 'yes' : 'no') + ', image: ' + (ogI ? 'yes' : 'no') + '). Add all three so shared links look complete.');
+
+      /* Heading order — 6 */
+      var heads = doc.querySelectorAll('h1,h2,h3,h4,h5,h6');
+      var prev = 0, skip = '';
+      heads.forEach(function (el) {
+        var lvl = +el.tagName.charAt(1);
+        if (prev && lvl > prev + 1 && !skip) skip = 'an H' + prev + ' is followed directly by an H' + lvl;
+        prev = lvl;
+      });
+      if (!heads.length) add('warn', 3, 6, 'Heading order', 'No headings found at all. Headings break the page into clear sections for readers and Google.');
+      else if (skip) add('warn', 3, 6, 'Heading order', 'Headings jump levels (' + skip + '). Keep the order tidy: H1, then H2, then H3.');
+      else add('good', 6, 6, 'Heading order', heads.length + ' headings in a tidy order.');
+
+      /* JSON-LD — 6 */
+      if (doc.querySelector('script[type="application/ld+json"]')) add('good', 6, 6, 'Structured data (JSON-LD)', 'Present. This extra information helps Google understand the page and can earn richer results.');
+      else add('warn', 3, 6, 'Structured data (JSON-LD)', 'No structured data found. Adding JSON-LD helps Google understand the page — it is a bonus, not a must.');
+
+      /* Meta robots — 6 */
+      var robotsMeta = meta('meta[name="robots"]').toLowerCase();
+      if (robotsMeta.indexOf('noindex') !== -1) add('bad', 0, 6, 'Search engine permission', 'This page has a "noindex" tag — it is telling Google NOT to show it in search results. Remove it if you want the page found.');
+      else add('good', 6, 6, 'Search engine permission', 'Nothing on the page blocks Google from showing it in search results.');
+
+      /* Viewport — 6 */
+      if (doc.querySelector('meta[name="viewport"]')) add('good', 6, 6, 'Mobile-friendly tag', 'The viewport tag is present, so the page can adapt to phone screens.');
+      else add('bad', 0, 6, 'Mobile-friendly tag', 'No viewport tag found. Without it the page will not adapt properly to phones — and most visitors use phones.');
+
+      /* Twitter card — 4 */
+      if (metaAny(['twitter:card'], 'name')) add('good', 4, 4, 'X (Twitter) card tags', 'Present, so links shared on X can show a proper preview.');
+      else add('warn', 2, 4, 'X (Twitter) card tags', 'No twitter:card tag found. Adding one makes links shared on X show a proper preview.');
+
+      /* Lang — 3 */
+      var lang = (doc.documentElement.getAttribute('lang') || '').trim();
+      if (lang) add('good', 3, 3, 'Page language', 'The page declares its language ("' + lang + '"), which helps Google and screen readers.');
+      else add('warn', 0, 3, 'Page language', 'The page does not declare its language. Add a lang attribute to the html tag, e.g. lang="en".');
+
+      /* Page size — 3 */
+      var kb = Math.round((page.bytes || 0) / 1024);
+      if (page.bytes <= 300 * 1024) add('good', 3, 3, 'Page size', 'The page code is about ' + kb + ' KB — a healthy size that loads fast.');
+      else if (page.bytes <= 800 * 1024) add('warn', 1.5, 3, 'Page size', 'The page code is about ' + kb + ' KB — a little heavy. Smaller pages load faster, especially on phones.');
+      else add('bad', 0, 3, 'Page size', 'The page code is about ' + kb + ' KB — heavy. Heavy pages load slowly and can push visitors away.');
+
+      /* robots.txt — 2 */
+      if (robotsRes && robotsRes.ok && robotsRes.status === 200) add('good', 2, 2, 'robots.txt file', 'Found. This file guides search engines around the site.');
+      else add('warn', 0, 2, 'robots.txt file', 'No robots.txt found at the site root. Adding one helps guide search engines around the site.');
+
+      /* sitemap — 2 */
+      if (sitemapRes && sitemapRes.ok && sitemapRes.status === 200) add('good', 2, 2, 'Sitemap file', 'Found. A sitemap lists the site\'s pages so Google can find them all.');
+      else add('warn', 0, 2, 'Sitemap file', 'No sitemap.xml found at the site root. A sitemap lists your pages so Google can find them all.');
+
+      var total = 0, maxTotal = 0;
+      items.forEach(function (it) { total += it.pts; maxTotal += it.max; });
+      var score = Math.round(100 * total / maxTotal);
+
+      out.innerHTML = '';
+      out.appendChild(h('p', null, 'SEO score for ' + page.finalUrl));
+      var big = h('div', { 'class': 'big' }, score + ' / 100');
+      out.appendChild(big);
+      out.appendChild(h('p', null, 'How the score works: the checks that matter most — the title, the description, one clear main heading and image alt text — carry the most points. Fix the red items first.'));
+      var groups = [['bad', '🔴 Fix first'], ['warn', '🟡 Warnings'], ['good', '🟢 Good']];
+      groups.forEach(function (g) {
+        var list = items.filter(function (it) { return it.group === g[0]; });
+        if (!list.length) return;
+        out.appendChild(h('h3', null, g[1]));
+        list.forEach(function (it) {
+          var p = h('p', null);
+          p.appendChild(h('b', null, it.name + ' — '));
+          p.appendChild(document.createTextNode(it.note));
+          out.appendChild(p);
+        });
+      });
+      out.appendChild(h('p', null, 'Checked just now, live. Nothing about this check is stored.'));
+    }
+  }
+
   var BUILDERS = {
     'word-counter': tWordCounter, 'character-counter': tCharCounter, 'text-case-converter': tCase,
     'text-reverser': tReverse, 'remove-duplicate-lines': tDedupe, 'lorem-ipsum-generator': tLorem,
@@ -6857,7 +7042,7 @@
     'color-palette-generator': tPalette, 'gradient-generator': tGradient, 'contrast-checker': tContrast, 'aspect-ratio-calculator': tAspect, 'image-color-picker': tImgColorPicker, 'lorem-ipsum-generator': tLorem, 'px-to-rem-converter': tPxRem, 'box-shadow-generator': tShadow, 'file-transfer': tFileTransfer, 'photo-palette': tPhotoPalette, 'svg-optimizer': tSvgOptimizer, 'favicon-generator': tFavicon, 'pattern-generator': tPattern, 'type-scale-calculator': tTypeScale, 'tints-and-shades': tTintsShades, 'border-radius-generator': tRadius, 'svg-to-png': tSvgToPng, 'cmyk-converter': tCmyk, 'paper-sizes': tPaper, 'placeholder-image': tPlaceholder, 'image-to-base64': tImgBase64, 'duotone-maker': tDuotone, 'color-harmonies': tHarmonies, 'christmas-poster': tChristmasPoster,
     'uuid-generator': tUuid, 'timestamp-converter': tTimestamp, 'resume-builder': tResume, 'cover-letter-generator': tCoverLetter, 'salary-converter': tSalary, 'date-calculator': tDateCalc,
     'attendance-register': tAttendanceRegister, 'payslip-generator': tPayslip, 'offer-letter-generator': tOfferLetter, 'working-days-calculator': tWorkingDays, 'notice-period-calculator': tNoticePeriod, 'leave-balance-calculator': tLeaveBalance, 'leave-days-planner': tLeavePlanner, 'overtime-calculator': tOvertime, 'shift-hours-calculator': tShiftHours, 'salary-breakdown': tSalaryBreakdown,
-    'gpa-calculator': tGpa, 'study-timer': tStudyTimer, 'quadratic-solver': tQuadratic, 'roman-numeral-converter': tRoman, 'gst-vat-calculator': tGst, 'profit-margin-calculator': tMargin, 'break-even-calculator': tBreakeven, 'invoice-generator': tInvoice, 'quotation-maker': tQuotation, 'receipt-maker': tReceipt, 'business-loan-calculator': tBizLoan, 'uae-gratuity-calculator': tGratuity, 'late-payment-calculator': tLatePay, 'expense-tracker': tExpenses, 'discount-tax-calculator': tDiscountTax, 'roi-calculator': tRoi, 'day-rate-calculator': tDayRate, 'golden-hour-calculator': tGoldenHour, 'depth-of-field-calculator': tDof, 'print-size-calculator': tPrintSize, 'rule-500-calculator': t500Rule,
+    'gpa-calculator': tGpa, 'study-timer': tStudyTimer, 'quadratic-solver': tQuadratic, 'roman-numeral-converter': tRoman, 'gst-vat-calculator': tGst, 'profit-margin-calculator': tMargin, 'break-even-calculator': tBreakeven, 'invoice-generator': tInvoice, 'quotation-maker': tQuotation, 'receipt-maker': tReceipt, 'business-loan-calculator': tBizLoan, 'uae-gratuity-calculator': tGratuity, 'late-payment-calculator': tLatePay, 'expense-tracker': tExpenses, 'discount-tax-calculator': tDiscountTax, 'roi-calculator': tRoi, 'day-rate-calculator': tDayRate, 'seo-checker': tSeoChecker, 'golden-hour-calculator': tGoldenHour, 'depth-of-field-calculator': tDof, 'print-size-calculator': tPrintSize, 'rule-500-calculator': t500Rule,
     'youtube-money-calculator': tYtMoney, 'hashtag-generator': tHashtags, 'video-file-size-calculator': tVideoSize, 'upload-time-calculator': tUploadTime, 'slow-motion-calculator': tSlowMo, 'film-storage-calculator': tFilmStorage, 'call-sheet-generator': tCallSheet, 'shot-list-generator': tShotList,
     'document-scanner': tScanner, 'notes': tNotes, 'code-snippets': tSnippets, 'document-redaction': tRedact,
     'vocal-remover': tVocalRemover, 'audio-trimmer': tAudioTrimmer, 'audio-speed-changer': tSpeedChanger, 'audio-enhancer': tAudioEnhancer, 'mp3-noise-cleaner': tMp3NoiseCleaner, 'metronome': tMetronome,
