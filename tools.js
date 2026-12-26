@@ -7364,4 +7364,4 @@
 })();
 
 /* pwa-track: GA4 PWA install/launch events */
-(function(){function t(n){if(window.gtag){try{gtag('event',n);}catch(e){}}}window.addEventListener('appinstalled',function(){t('pwa_install');});try{var s=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;if(s&&!sessionStorage.getItem('pwa_launch')){sessionStorage.setItem('pwa_launch','1');t('pwa_launch');}}catch(e){}})();
+(function(){function t(n){if(window.gtag){try{gtag('event',n);}catch(e){}}}window.addEventListener('appinstalled',function(){t('pwa_install');try{var _qb=JSON.stringify({s:'gearqo'});if(navigator.sendBeacon){navigator.sendBeacon('https://qo-stats.webtechqo.workers.dev/i',_qb);}else if(window.fetch){fetch('https://qo-stats.webtechqo.workers.dev/i',{method:'POST',body:_qb,headers:{'Content-Type':'text/plain'},keepalive:true}).catch(function(){});}}catch(e){}});try{var s=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;if(s&&!sessionStorage.getItem('pwa_launch')){sessionStorage.setItem('pwa_launch','1');t('pwa_launch');}}catch(e){}})();
